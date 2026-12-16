@@ -1,0 +1,36 @@
+.placeholder {
+  min-height: 100vh;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 0.75rem;
+  padding: 2rem;
+  text-align: center;
+}
+
+.placeholder h1,
+.placeholder p {
+  margin: 0;
+}
+
+.placeholder h1 {
+  max-width: 20rem;
+  color: #20242a;
+  font-size: clamp(2rem, 5vw, 3.5rem);
+}
+
+.placeholder p {
+  color: #59616c;
+  font-size: 1.125rem;
+}
+
+.placeholder span {
+  margin-top: 0.5rem;
+  border: 1px solid #d7dbe2;
+  border-radius: 999px;
+  padding: 0.35rem 0.75rem;
+  color: #59616c;
+  font-size: 0.75rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}

@@ -1,0 +1,1677 @@
+# Pickle Waterfall's NES Music Editor
+## Technical Architecture Specification
+
+**Version:** 0.1 Draft
+**Status:** Proposed architecture
+**Application:** Pickle Waterfall's NES Music Editor
+**Initial target:** NES Rhythm Game
+**Platforms:** Windows, macOS, Linux
+
+---
+
+## 1. Purpose
+
+This document defines the technical architecture of Pickle Waterfall's
+NES Music Editor.
+
+It complements:
+
+- LEVEL-FORMAT.md
+- EDITOR-FUNCTIONAL-SPEC.md
+
+Those documents define the data contracts and user-facing behavior.
+This document defines how the application implements them.
+
+The editor must:
+
+1. Import MusicXML reliably.
+2. Normalize music into a deterministic internal representation.
+3. Display four read-only NES music tracks.
+4. Support interactive projectile authoring.
+5. Provide authentic NES audio playback.
+6. Validate gameplay constraints immediately.
+7. Save self-contained projects.
+8. Export reusable, versioned JSON.
+9. Compile and launch playable NES previews.
+10. Build and distribute on Windows, macOS, and Linux.
+
+The application must remain independent of any particular NES game's
+runtime implementation.
+
+---
+
+## 2. Architectural Principles
+
+### 2.1 Separation of responsibilities
+
+The application consists of distinct subsystems:
+
+- Desktop application shell.
+- User interface.
+- Project state and persistence.
+- MusicXML importer.
+- Musical data normalization.
+- Timeline and projectile editing.
+- Validation.
+- NES audio preview.
+- Export serialization.
+- Playable ROM preview integration.
+
+Each subsystem should have a documented interface.
+
+### 2.2 Musical data is authoritative
+
+All musical positions are represented using integer ticks.
+
+The internal resolution is:
+
+96 ticks per quarter note.
+
+Pixel positions, audio playback times, and NES frame timestamps are
+derived representations.
+
+They must not replace musical ticks as the authoritative data.
+
+### 2.3 Immutable imported music
+
+Imported notes are immutable within the editor.
+
+Users may modify:
+
+- NES channel assignments.
+- Track-wide instrument settings.
+- Projectile events.
+- Project metadata.
+- Editor preferences.
+
+Users may not modify imported note pitches, onsets, or durations.
+
+Reimporting MusicXML replaces the normalized musical source through
+an explicit, undoable operation.
+
+### 2.4 Game independence
+
+The editor exports normalized musical and gameplay data.
+
+It does not directly generate:
+
+- 6502 machine code.
+- APU register streams.
+- PRG ROM banks.
+- CHR ROM banks.
+- Cartridge mapper configurations.
+
+Each receiving NES game implements its own import and compilation
+pipeline.
+
+### 2.5 Offline operation
+
+All core functionality must work without an internet connection.
+
+This includes:
+
+- MusicXML import.
+- Project editing.
+- Audio preview.
+- Validation.
+- Saving.
+- JSON export.
+
+Playable ROM previews require a configured local game repository and
+its build dependencies.
+
+---
+
+## 3. Technology Stack
+
+### 3.1 Desktop framework
+
+Use Tauri 2.
+
+Responsibilities:
+
+- Native application windows.
+- Native file dialogs.
+- Filesystem access.
+- Application preferences.
+- Process management.
+- Bundled importer execution.
+- Clipboard integration.
+- Multi-window coordination.
+- Application packaging.
+
+Use Rust for native application services.
+
+### 3.2 Frontend
+
+Use:
+
+- React.
+- TypeScript.
+- Vite.
+
+TypeScript strict mode must be enabled.
+
+Prefer functional React components and explicit state models.
+
+Avoid unnecessary framework dependencies.
+
+### 3.3 MusicXML importer
+
+Use Python and music21.
+
+The Python runtime and required dependencies must be bundled with the
+application.
+
+Users must not need to install Python separately.
+
+The importer must operate offline.
+
+### 3.4 NES audio emulation
+
+Use an established NES APU emulation implementation.
+
+JSNES is the initial candidate because the existing NES Rhythm Game
+already uses it for automated testing and browser preview.
+
+The immediate editor audio preview must not require a complete NES ROM.
+
+The audio implementation must be isolated behind an interface so that
+the underlying emulator can be replaced if necessary.
+
+### 3.5 Data serialization
+
+Use JSON for:
+
+- Normalized importer output.
+- Internal interchange interfaces.
+- NES Music export.
+- NES Rhythm Game Level export.
+- Clipboard projectile data.
+
+Use versioned schemas.
+
+The editable project uses a separate self-contained container format.
+
+---
+
+## 4. Repository Organization
+
+Suggested initial structure:
+
+    pickle-waterfall-nes-music-editor/
+      .github/
+        workflows/
+          ci.yml
+          release.yml
+        copilot-instructions.md
+
+      docs/
+        LEVEL-FORMAT.md
+        EDITOR-FUNCTIONAL-SPEC.md
+        TECHNICAL-ARCHITECTURE.md
+        DEVELOPMENT-GUIDELINES.md
+        IMPLEMENTATION-STATUS.md
+        DECISIONS.md
+
+      src/
+        app/
+        components/
+        timeline/
+        projectiles/
+        audio/
+        import/
+        validation/
+        export/
+        state/
+        types/
+        utils/
+
+      src-tauri/
+        src/
+        capabilities/
+        tauri.conf.json
+        Cargo.toml
+
+      importer/
+        musicxml/
+        tests/
+        requirements.lock
+
+      schemas/
+        music-v1.schema.json
+        rhythm-level-v1.schema.json
+        clipboard-v1.schema.json
+
+      fixtures/
+        musicxml/
+        normalized/
+        projectiles/
+        exports/
+
+      tests/
+        unit/
+        integration/
+        e2e/
+
+      scripts/
+        build-importer/
+        verify-packaging/
+
+      package.json
+      package-lock.json
+      tsconfig.json
+      vite.config.ts
+      README.md
+
+This is a proposed structure, not a requirement to create every
+directory immediately.
+
+Add directories as their corresponding implementation phases begin.
+
+---
+
+## 5. Application Layers
+
+### 5.1 React presentation layer
+
+Responsibilities:
+
+- Rendering the timeline.
+- Rendering piano-roll notes.
+- Rendering projectile markers.
+- Handling pointer and keyboard interactions.
+- Displaying validation feedback.
+- Displaying playback state.
+- Presenting dialogs and menus.
+
+The presentation layer must not implement NES projectile physics
+or MusicXML parsing.
+
+### 5.2 Application state layer
+
+Responsibilities:
+
+- Current project state.
+- Track assignments.
+- Projectile selection.
+- Undo/redo.
+- Playback state.
+- Validation results.
+- Editor view state.
+
+State changes must occur through explicit actions.
+
+### 5.3 Domain layer
+
+Responsibilities:
+
+- Musical timing.
+- Projectile event operations.
+- Staff assignment rules.
+- Validation.
+- Export normalization.
+
+Domain functions should be deterministic and independently testable.
+
+### 5.4 Native services layer
+
+Implemented through Tauri and Rust.
+
+Responsibilities:
+
+- Project file access.
+- Atomic saving.
+- Process execution.
+- Importer invocation.
+- Native dialogs.
+- Application preferences.
+- Multi-window coordination.
+- Preview build management.
+
+---
+
+## 6. Internal Data Model
+
+### 6.1 Normalized music
+
+The importer produces a representation independent of music21.
+
+Each note contains:
+
+- Stable identifier.
+- Source part identifier.
+- Absolute onset tick.
+- Duration ticks.
+- MIDI pitch.
+
+Musical timing uses integer values exclusively.
+
+### 6.2 Imported parts
+
+Each imported part contains:
+
+- Stable identifier.
+- Display name.
+- Ordered normalized notes.
+- Source metadata.
+
+The initial importer requires one staff per MusicXML part.
+
+### 6.3 Channel assignments
+
+The project maintains four fixed channel assignments:
+
+- Pulse 1.
+- Pulse 2.
+- Triangle.
+- Noise.
+
+Each assignment references an imported part identifier or None.
+
+The same imported part cannot be assigned to multiple channels.
+
+### 6.4 Projectile events
+
+Each projectile contains:
+
+- Stable identifier.
+- Arrival tick.
+- Color.
+- Trajectory.
+- Speed.
+
+Projectile events are independent of the imported notes.
+
+### 6.5 Project state
+
+Project state includes:
+
+- Embedded MusicXML.
+- Normalized music.
+- Channel assignments.
+- Track-wide instrument settings.
+- Projectile events.
+- Metadata.
+- Selected tempo.
+- Editor view state.
+- Preview-only mute and solo settings.
+
+Undo history is maintained separately from serialized project content.
+
+---
+
+## 7. MusicXML Import Architecture
+
+### 7.1 Importer boundary
+
+The Python importer must be an isolated executable component.
+
+Input:
+
+- MusicXML file.
+- Import options.
+- Import protocol version.
+
+Output:
+
+- Normalized musical JSON.
+- Structured validation diagnostics.
+
+The React interface must not depend on music21 objects.
+
+### 7.2 Bundled Python
+
+Package the importer as a platform-specific sidecar executable.
+
+The sidecar must include:
+
+- Python runtime.
+- music21.
+- Required Python dependencies.
+- Importer implementation.
+
+The application must not invoke an arbitrary system Python installation.
+
+### 7.3 Importer packaging
+
+Evaluate PyInstaller as the initial packaging mechanism.
+
+The build process must produce compatible executables for:
+
+- Windows.
+- macOS Apple Silicon.
+- macOS Intel.
+- Linux.
+
+The final packaging method must be validated on each target platform.
+
+### 7.4 Import protocol
+
+Use a versioned JSON request/response protocol.
+
+For example:
+
+    {
+      "protocolVersion": 1,
+      "operation": "importMusicXML",
+      "inputPath": "/path/to/score.musicxml"
+    }
+
+The importer returns either:
+
+- Successful normalized musical data.
+- A consolidated list of validation errors.
+
+Use standard output for machine-readable results.
+
+Use standard error for diagnostics.
+
+Do not mix logging text with JSON output.
+
+### 7.5 Import validation
+
+Validate:
+
+- MusicXML structure.
+- One staff per part.
+- Monophony.
+- Supported pitches.
+- Supported rhythmic subdivisions.
+- Supported time signatures.
+- Repeat expansion.
+- Tie consistency.
+- Unsupported microtones.
+
+Validation must collect multiple errors where practical.
+
+### 7.6 Repeat expansion
+
+Expand supported repeats before producing the final musical timeline.
+
+Preserve:
+
+- Expanded measure order.
+- Absolute musical positions.
+- Source measure references.
+- Part identity.
+
+The normalized output must represent the actual playback order.
+
+### 7.7 Tie handling
+
+Combine tied notes of the same pitch into one sustained event.
+
+Reject malformed or ambiguous ties.
+
+Slurs are ignored.
+
+### 7.8 Tempo
+
+On initial import:
+
+- Read the initial MusicXML tempo.
+- Round to the nearest permitted multiple of 30 BPM.
+- Default to 120 BPM when absent.
+
+The editor's selected tempo becomes authoritative afterward.
+
+Reimporting MusicXML must not overwrite that setting.
+
+### 7.9 Import security
+
+Treat MusicXML as untrusted input.
+
+Requirements:
+
+- Limit input file size.
+- Limit decompressed MXL size.
+- Reject unsafe archive paths.
+- Prevent XML external-entity access.
+- Avoid network retrieval.
+- Limit parser resource consumption.
+- Handle malformed files without crashing the application.
+
+The importer must not execute commands embedded in imported content.
+
+---
+
+## 8. Timeline Rendering Architecture
+
+### 8.1 Rendering strategy
+
+Use a shared timeline coordinate system.
+
+All tracks must derive horizontal positions from the same mapping:
+
+    x = (tick - viewportStartTick) * pixelsPerTick
+
+The inverse mapping converts pointer positions into musical ticks.
+
+### 8.2 Rendering technology
+
+Use SVG or Canvas for the timeline rendering surface.
+
+React should manage controls and application state.
+
+The renderer should avoid creating an excessive number of DOM nodes
+for long compositions.
+
+The implementation should support visible-range rendering.
+
+### 8.3 Shared viewport
+
+Maintain one shared horizontal viewport containing:
+
+- Scroll position.
+- Zoom level.
+- Visible tick range.
+- Playhead position.
+
+All five tracks use this viewport.
+
+### 8.4 Vertical layout
+
+Each musical track maintains an independent pitch-to-Y mapping.
+
+Track heights are fixed initially.
+
+The projectile track is shorter.
+
+### 8.5 Grid generation
+
+Generate measure boundaries from the expanded time-signature map.
+
+Generate:
+
+- Downbeats.
+- Quarter-note beats.
+- Eighth-note subdivisions.
+
+Do not assume constant measure length.
+
+### 8.6 Zoom
+
+Maintain continuous horizontal zoom.
+
+Wheel zoom preserves the musical tick beneath the pointer.
+
+Button zoom uses the playhead or viewport center.
+
+Zoom must not modify project data.
+
+### 8.7 Scrolling
+
+Mouse-wheel input scrolls horizontally.
+
+All tracks remain aligned.
+
+Playback scrolling begins when the playhead approaches the right edge.
+
+### 8.8 Rendering performance
+
+Render only visible musical events where practical.
+
+Avoid recalculating the complete score layout on every animation frame.
+
+Cache derived geometry when appropriate.
+
+Do not store pixel coordinates as authoritative event data.
+
+---
+
+## 9. Projectile Editing Architecture
+
+### 9.1 Immutable update operations
+
+Projectile editing should use explicit domain operations.
+
+Examples:
+
+- Create projectile.
+- Delete projectile.
+- Toggle color.
+- Change trajectory.
+- Change speed.
+- Move projectile.
+- Move group.
+- Paste group.
+
+Each operation returns a new valid project-editing state.
+
+### 9.2 Snapping
+
+All projectile arrival positions snap to multiples of 48 ticks.
+
+Snapping is always enabled.
+
+### 9.3 Unique arrivals
+
+The editing model must maintain at most one projectile per arrival tick.
+
+Pasting or moving projectiles into occupied positions replaces the
+existing projectile where specified by the functional contract.
+
+### 9.4 Selection
+
+Maintain selected projectile identifiers separately from projectile data.
+
+Support:
+
+- Single selection.
+- Shift selection.
+- Rectangular selection.
+- Select all.
+
+### 9.5 Group operations
+
+Group moves preserve relative musical spacing.
+
+The operation must be atomic.
+
+Partial group movement is not permitted.
+
+### 9.6 Downbeat navigation
+
+Use the imported measure-boundary map.
+
+Shift+Left and Shift+Right navigate actual measure downbeats.
+
+Occupied downbeats trigger directional searches for available
+eighth-note positions.
+
+Changing meters must not break navigation.
+
+---
+
+## 10. Undo and Redo Architecture
+
+### 10.1 Command transactions
+
+Represent editing operations as undoable transactions.
+
+Each transaction records sufficient information to restore the
+previous state.
+
+### 10.2 Atomic operations
+
+The following count as one transaction:
+
+- Completed drag.
+- Group paste.
+- Group deletion.
+- Group movement.
+- MusicXML reimport.
+
+### 10.3 History
+
+Maintain separate undo histories for each project window.
+
+Autosave must not clear undo history.
+
+### 10.4 Validation
+
+Undo and redo trigger validation updates.
+
+### 10.5 Persistence
+
+Undo history need not be serialized in the initial project format.
+
+The current editing session must retain it.
+
+---
+
+## 11. Projectile Validation Engine
+
+### 11.1 Shared rules
+
+The editor's projectile validator must implement the same scheduling
+rules as the NES Rhythm Game compiler.
+
+The rules include:
+
+- Exact NTSC tick-to-frame conversion.
+- Projectile travel duration.
+- Spawn-after-movement ordering.
+- Conservative projectile lifetime.
+- Eight-projectile capacity.
+- Unique arrival frames.
+- Supported spawn density.
+
+### 11.2 Pure validation functions
+
+Validation should be implemented as deterministic functions of:
+
+- Tempo.
+- Projectile list.
+- Musical duration.
+- Game compatibility profile.
+
+No renderer state should affect validation.
+
+### 11.3 Immediate validation
+
+Revalidate after every scheduling-affecting edit.
+
+For ordinary edits, recomputation may initially inspect the complete
+projectile list.
+
+Optimize incrementally only if profiling demonstrates a need.
+
+### 11.4 Occupancy calculation
+
+Use exact frame intervals.
+
+Assume every projectile:
+
+- Successfully enters the hull.
+- Is not intercepted.
+- Continues until its final inner-hull collision.
+
+Evaluate occupancy using the same movement and slot-reuse ordering as
+the NES compiler.
+
+### 11.5 Validation results
+
+Return structured diagnostics containing:
+
+- Error code.
+- Severity.
+- Human-readable message.
+- Affected projectile identifiers.
+- Affected musical interval.
+- Relevant frame interval where applicable.
+
+### 11.6 Presentation
+
+The React interface renders validation results as:
+
+- Marker outlines.
+- Timeline interval highlights.
+- Inline warning messages.
+
+Validation logic must not be embedded in UI components.
+
+### 11.7 Export blocking
+
+Blocking errors prevent the relevant export profile.
+
+Music-only export ignores projectile-specific errors.
+
+---
+
+## 12. NES Audio Preview Architecture
+
+### 12.1 Requirements
+
+The editor must provide authentic NES APU audio without compiling
+a complete NES ROM.
+
+Supported channels:
+
+- Pulse 1.
+- Pulse 2.
+- Triangle.
+- Noise.
+
+### 12.2 Emulator abstraction
+
+Define an audio engine interface supporting:
+
+- Initialize.
+- Load arrangement.
+- Play.
+- Pause.
+- Stop.
+- Seek.
+- Set master volume.
+- Set track mute.
+- Set track solo.
+- Update instrument settings.
+- Dispose.
+
+The UI must not depend directly on JSNES internals.
+
+### 12.3 APU emulation
+
+Evaluate reusing the JSNES APU implementation.
+
+The integration must reproduce:
+
+- NES pulse duty cycles.
+- NES pulse volume.
+- Triangle behavior.
+- Noise periods.
+- Hardware noise envelope.
+- NES mixing characteristics.
+
+Do not substitute generic oscillator synthesis while claiming
+hardware-authentic playback.
+
+### 12.4 Audio scheduling
+
+Convert normalized musical events into a playback schedule.
+
+The preview must use the same musical timing and channel semantics as
+the exported NES music.
+
+Avoid accumulated timing drift.
+
+### 12.5 Audio output
+
+Use Web Audio for playback.
+
+Prefer AudioWorklet-based output where supported.
+
+Keep audio generation independent of React rendering frequency.
+
+### 12.6 Seeking
+
+Seeking must reconstruct active channel state.
+
+When playback begins inside a sustained note:
+
+- Determine which note is active.
+- Restore its pitch and instrument settings.
+- Continue for the remaining duration.
+
+Do not wait until the next note onset.
+
+### 12.7 Playback state
+
+Maintain:
+
+- Stopped.
+- Playing.
+- Paused.
+
+Also maintain the saved playback starting position.
+
+Stop returns to that position.
+
+### 12.8 Master volume
+
+Apply master volume after APU mixing.
+
+Master volume is preview-only.
+
+### 12.9 Mute and Solo
+
+Mute and Solo affect preview playback only.
+
+They must not alter exported music.
+
+### 12.10 Cross-window ownership
+
+Implement an application-wide audio-session coordinator.
+
+Starting playback in one project stops playback in other windows.
+
+Use Tauri application events or equivalent native coordination.
+
+Prevent stale windows from continuing audio after ownership changes.
+
+### 12.11 Audio verification
+
+Test:
+
+- Channel pitch.
+- Note onset.
+- Note-off.
+- Retrigger.
+- Sustained notes.
+- Rests.
+- Noise period mapping.
+- Envelope behavior.
+- Seeking.
+- Pause/resume.
+- Stop.
+- Cross-window exclusivity.
+
+Compare generated samples and register behavior against the compiled
+NES ROM where practical.
+
+Do not assume that correct event timestamps guarantee identical
+audible latency.
+
+---
+
+## 13. Project Persistence
+
+### 13.1 Self-contained format
+
+Use one project file.
+
+Suggested extension:
+
+`.pwnme`
+
+The project contains:
+
+- Embedded original MusicXML.
+- Normalized music.
+- Staff assignments.
+- Instrument settings.
+- Projectile events.
+- Metadata.
+- Editor state.
+
+### 13.2 Container format
+
+A ZIP-based container is the initial recommended approach.
+
+Possible contents:
+
+    project.json
+    source.musicxml
+    normalized-music.json
+
+The exact container schema must be versioned and documented.
+
+### 13.3 Atomic saving
+
+Write updated project data to a temporary file.
+
+Validate successful serialization before replacing the existing file.
+
+Use atomic replacement where supported.
+
+### 13.4 Autosave
+
+Autosave project changes automatically.
+
+Use debouncing to avoid excessive disk writes.
+
+Autosave must not interfere with active editing or playback.
+
+### 13.5 Crash recovery
+
+Maintain recoverable state for projects with unsaved changes.
+
+Recovery must distinguish:
+
+- Saved project state.
+- Pending autosave state.
+- Recovery snapshot.
+
+Never silently overwrite a newer valid project.
+
+### 13.6 Multiple windows
+
+Each project window maintains its own persistence state.
+
+Concurrent writes to the same project file must be coordinated.
+
+The application should prevent two windows from independently
+overwriting the same project without conflict handling.
+
+---
+
+## 14. Reimport Architecture
+
+### 14.1 Transactional replacement
+
+Reimport must be transactional.
+
+The existing project remains unchanged until the revised MusicXML
+has been fully parsed and validated.
+
+### 14.2 Preserved state
+
+Preserve:
+
+- Selected tempo.
+- Projectile arrival ticks.
+- Projectile properties.
+- Metadata.
+- Compatible track settings.
+- Staff assignments where possible.
+
+### 14.3 Stable identifiers
+
+Use stable MusicXML part identifiers where available.
+
+Do not rely solely on display names.
+
+When identifiers change, use a deterministic reconciliation strategy.
+
+Ambiguous matches must be reported rather than silently reassigned.
+
+### 14.4 Undo
+
+Reimport is one undoable transaction.
+
+The previous normalized score and assignments must be recoverable.
+
+---
+
+## 15. Export Architecture
+
+### 15.1 Export profiles
+
+Initially support:
+
+1. NES Music.
+2. NES Rhythm Game Level.
+
+Additional profiles are deferred.
+
+### 15.2 Serialization
+
+Export versioned JSON according to LEVEL-FORMAT.md.
+
+Use deterministic field and event ordering.
+
+### 15.3 Profile-specific validation
+
+NES Music export validates music only.
+
+Rhythm Game Level export validates music and projectile data.
+
+### 15.4 Atomic export
+
+Validate before writing.
+
+Write to a temporary destination and replace the target only after
+successful serialization.
+
+An invalid export must not overwrite a previous valid file.
+
+### 15.5 Mapper independence
+
+Exports contain no:
+
+- ROM bank assignments.
+- CPU addresses.
+- Mapper-specific structures.
+- Binary APU event records.
+
+Those belong to the receiving game.
+
+---
+
+## 16. Playable NES Preview Architecture
+
+### 16.1 Game repository configuration
+
+Store the configured NES Rhythm Game repository path in application
+preferences.
+
+Validate the expected compiler and build entry points.
+
+### 16.2 Preview adapter
+
+Define a game-preview adapter interface.
+
+Responsibilities:
+
+- Accept a validated level export.
+- Prepare an isolated build.
+- Invoke the game's compiler.
+- Return a ROM path or structured errors.
+
+The initial implementation supports NES Rhythm Game only.
+
+### 16.3 Build isolation
+
+Use a temporary build directory.
+
+Do not modify:
+
+- Checked-in game source.
+- Existing test fixtures.
+- Normal game build outputs.
+- Saved editor projects.
+
+### 16.4 Toolchain
+
+The preview adapter may invoke the game's existing Python tools,
+Makefile, and cc65 toolchain.
+
+The editor must not assume cc65 is bundled.
+
+Missing dependencies must produce actionable errors.
+
+### 16.5 Embedded emulator
+
+Use JSNES in a separate Tauri preview window.
+
+The preview supports:
+
+- Controller input.
+- NES audio.
+- Restart.
+- Rebuild Preview.
+- Close.
+
+### 16.6 Explicit rebuilding
+
+Editor changes do not automatically rebuild the ROM.
+
+Rebuild Preview uses the latest in-memory project state.
+
+### 16.7 Failure recovery
+
+If compilation fails:
+
+- Display the errors.
+- Preserve the previous successful ROM.
+- Do not replace the active preview with invalid data.
+
+### 16.8 Current-state preview
+
+Preview builds must use current in-memory project data.
+
+They must not depend on autosave having completed.
+
+---
+
+## 17. Application Preferences
+
+Global preferences include:
+
+- Master volume.
+- Recent projects.
+- Last project directory.
+- Last export directories.
+- Configured game repository.
+- Preview settings.
+
+Store preferences using Tauri-compatible application data storage.
+
+Do not mix global preferences with exported level data.
+
+---
+
+## 18. Multi-Window Architecture
+
+### 18.1 Window identity
+
+Each project window has a unique identifier.
+
+### 18.2 Project ownership
+
+Each window owns one project editing session.
+
+### 18.3 Shared services
+
+Application-wide services include:
+
+- Audio ownership.
+- Clipboard.
+- Preferences.
+- Recent projects.
+- Preview process management.
+
+### 18.4 Cleanup
+
+Closing a project window must:
+
+- Stop its audio.
+- Complete or safely cancel pending saves.
+- Release native resources.
+- Close associated temporary services where appropriate.
+
+It must not affect unrelated project windows.
+
+---
+
+## 19. Testing Strategy
+
+### 19.1 Unit tests
+
+Test pure domain logic:
+
+- Tick arithmetic.
+- Measure boundaries.
+- Staff assignment.
+- Projectile snapping.
+- Group movement.
+- Downbeat navigation.
+- Clipboard transformations.
+- Validation.
+- Export serialization.
+
+### 19.2 MusicXML importer tests
+
+Use representative MusicXML fixtures covering:
+
+- Multiple parts.
+- Ties.
+- Repeats.
+- First and second endings.
+- Changing meters.
+- Triplets.
+- Invalid polyphony.
+- Invalid pitches.
+- Unsupported percussion notes.
+- Malformed XML.
+
+### 19.3 Audio tests
+
+Test NES APU behavior independently of the UI.
+
+Include:
+
+- Pulse duty and volume.
+- Triangle pitch.
+- Noise periods.
+- Hardware envelopes.
+- Retriggers.
+- Sustained notes.
+- Seeking.
+- Stop and pause.
+
+### 19.4 Integration tests
+
+Test:
+
+- MusicXML to normalized data.
+- Normalized data to project.
+- Project to export JSON.
+- Export JSON to NES compiler.
+- Compiler output to playable ROM.
+
+### 19.5 UI tests
+
+Test:
+
+- Five-track rendering.
+- Timeline alignment.
+- Projectile placement.
+- Dragging.
+- Multi-selection.
+- Undo/redo.
+- Validation warnings.
+- Staff reassignment.
+- Playback controls.
+- Project saving.
+
+### 19.6 Cross-platform tests
+
+Test on:
+
+- Windows.
+- macOS.
+- Linux.
+
+Verify:
+
+- Bundled importer execution.
+- File dialogs.
+- Project saving.
+- Audio initialization.
+- Clipboard.
+- Multiple windows.
+- Installer startup.
+
+---
+
+## 20. GitHub Actions
+
+### 20.1 Continuous integration
+
+Create:
+
+`.github/workflows/ci.yml`
+
+Run on:
+
+- Every push.
+- Every pull request.
+
+Build on:
+
+- Windows.
+- macOS.
+- Linux.
+
+Required checks:
+
+- Dependency installation.
+- TypeScript type checking.
+- Linting.
+- Unit tests.
+- MusicXML importer tests.
+- Rust checks.
+- React production build.
+- Tauri application build.
+
+Build artifacts should be retained for inspection.
+
+### 20.2 Release workflow
+
+Create:
+
+`.github/workflows/release.yml`
+
+Trigger on version tags:
+
+`v*`
+
+The workflow must:
+
+1. Validate the tag and application version.
+2. Build all supported platforms.
+3. Package installers.
+4. Create a GitHub Release.
+5. Attach release artifacts.
+6. Mark versions below 1.0.0 as prereleases.
+
+### 20.3 Release artifacts
+
+Initial targets:
+
+| Platform | Artifact |
+|---|---|
+| Windows | MSI |
+| macOS | DMG |
+| Linux | AppImage |
+| Linux | DEB |
+
+Support both Apple Silicon and Intel macOS builds.
+
+### 20.4 Signing
+
+Code signing and notarization are deferred.
+
+The architecture must permit adding them later without redesigning
+the release workflow.
+
+Unsigned development releases must clearly document operating-system
+security warnings.
+
+### 20.5 Dependency reproducibility
+
+Commit lockfiles.
+
+Pin:
+
+- Node dependencies.
+- Rust dependencies.
+- Python dependencies.
+- Build tooling.
+
+CI must not depend on unpinned development environments.
+
+---
+
+## 21. Versioning
+
+Use Semantic Versioning for the application.
+
+Initial version:
+
+`0.1.0`
+
+Application versions are independent of:
+
+- Project container versions.
+- Music interchange versions.
+- Rhythm Game level format versions.
+- Importer protocol versions.
+
+Before version 1.0.0, GitHub Releases are marked as prereleases.
+
+---
+
+## 22. Performance Requirements
+
+### 22.1 Timeline
+
+The editor must remain responsive with long compositions.
+
+Use visible-range rendering and cached geometry where appropriate.
+
+### 22.2 Validation
+
+Projectile validation should complete promptly after ordinary edits.
+
+Begin with a straightforward deterministic implementation.
+
+Optimize only when profiling demonstrates a bottleneck.
+
+### 22.3 Audio
+
+Audio generation must not depend on React render timing.
+
+Use buffered audio generation and an appropriate audio processing
+mechanism.
+
+### 22.4 Import
+
+MusicXML parsing should run outside the UI rendering thread.
+
+Display progress or a busy state during import.
+
+### 22.5 ROM builds
+
+Playable preview compilation runs asynchronously relative to the UI.
+
+The editor must remain responsive while compilation occurs.
+
+---
+
+## 23. Security and Reliability
+
+### 23.1 File handling
+
+Treat imported MusicXML and project files as untrusted data.
+
+Validate file structure and size.
+
+### 23.2 Native process execution
+
+Invoke only explicitly configured or bundled executables.
+
+Do not construct shell commands from untrusted filenames.
+
+Use argument arrays and validated paths.
+
+### 23.3 Tauri permissions
+
+Use least-privilege capabilities.
+
+Restrict filesystem and process access to required operations.
+
+### 23.4 Temporary files
+
+Use application-managed temporary directories.
+
+Clean up obsolete preview builds safely.
+
+### 23.5 Data integrity
+
+Never partially overwrite a valid project or export.
+
+### 23.6 Error handling
+
+Errors must be surfaced to the user.
+
+Avoid silent fallback behavior that changes musical or gameplay data.
+
+---
+
+## 24. Incremental Implementation Roadmap
+
+Implementation should proceed through independently verifiable phases.
+
+### Phase 1: Repository and application shell
+
+- Initialize Tauri, React, and TypeScript.
+- Establish project structure.
+- Configure GitHub Actions.
+- Verify Windows, macOS, and Linux builds.
+- Establish documentation and testing conventions.
+
+### Phase 2: Domain models and validation
+
+- Implement normalized music types.
+- Implement projectile types.
+- Implement tick arithmetic.
+- Implement level schemas.
+- Implement pure validation functions.
+- Add deterministic fixtures.
+
+### Phase 3: MusicXML importer
+
+- Bundle Python and music21.
+- Implement import protocol.
+- Parse and normalize MusicXML.
+- Expand repeats.
+- Validate supported notation.
+- Test packaged importer execution.
+
+### Phase 4: Editor workspace
+
+- Implement five-track layout.
+- Implement timeline ruler.
+- Implement piano-roll rendering.
+- Implement staff assignments.
+- Implement scrolling and zoom.
+
+### Phase 5: Projectile editing
+
+- Implement markers.
+- Implement placement and color toggling.
+- Implement trajectory and speed controls.
+- Implement selection and dragging.
+- Implement keyboard navigation.
+- Implement copy/paste.
+- Implement undo/redo.
+- Implement immediate validation feedback.
+
+### Phase 6: Project persistence
+
+- Implement project container.
+- Implement Save and Save As.
+- Implement autosave.
+- Implement crash recovery.
+- Implement MusicXML reimport.
+- Implement multi-window project management.
+
+### Phase 7: NES audio preview
+
+- Integrate NES APU emulation.
+- Implement playback transport.
+- Implement seeking.
+- Implement Mute and Solo.
+- Implement master volume.
+- Implement cross-window audio ownership.
+
+### Phase 8: JSON export
+
+- Implement NES Music export.
+- Implement Rhythm Game Level export.
+- Implement profile-specific validation.
+- Verify deterministic output.
+
+### Phase 9: Playable NES preview
+
+- Configure local game repository.
+- Implement isolated build adapter.
+- Compile temporary ROMs.
+- Integrate JSNES preview window.
+- Implement Restart and Rebuild Preview.
+
+### Phase 10: Packaging and release verification
+
+- Verify bundled importer on all platforms.
+- Verify installers.
+- Verify GitHub Actions releases.
+- Perform cross-platform acceptance testing.
+
+Each phase must preserve completed functionality.
+
+Do not implement later phases merely because their interfaces have
+already been specified.
+
+---
+
+## 25. Technical Acceptance Criteria
+
+The architecture is ready for initial release when:
+
+1. All three desktop platforms build successfully.
+2. MusicXML import works without external Python installation.
+3. Imported notes remain immutable.
+4. Four NES channels display and play correctly.
+5. Projectile editing follows the functional specification.
+6. Validation agrees with the NES game compiler.
+7. Audio preview uses authentic NES APU emulation.
+8. Seeking and transport controls work correctly.
+9. Projects save and reopen without external MusicXML files.
+10. Autosave and recovery protect project data.
+11. Music and Game Level exports are deterministic.
+12. Playable preview builds use isolated temporary files.
+13. JSNES launches the compiled level correctly.
+14. GitHub Actions builds on every push and pull request.
+15. Version tags produce downloadable platform releases.
+
+---
+
+## 26. Deferred Technical Work
+
+The following are outside the initial architecture implementation:
+
+- Musical FX engines.
+- Arpeggio and portamento.
+- Per-note automation.
+- DPCM support.
+- Sound-effect editing.
+- Presentation editor.
+- Timed text pages.
+- Custom graphics.
+- Plugin-based exporters.
+- NES cartridge mapper management.
+- Automatic orchestration.
+- Music notation editing.
+- Cloud synchronization.
+- Online project sharing.
+
+The architecture should permit future extensions without requiring
+these systems to be implemented now.
+
+---
+
+## 27. Outstanding Technical Investigations
+
+Before implementing the corresponding subsystem, verify:
+
+1. music21 repeat expansion and MusicXML normalization behavior.
+2. Cross-platform packaging of the bundled Python importer.
+3. JSNES APU reuse without running a complete NES ROM.
+4. Seeking into sustained NES notes.
+5. Hardware noise-envelope support and preview parity.
+6. Exact projectile validation parity with the game compiler.
+7. Tauri multi-window audio coordination.
+8. Isolated ROM builds using the configured game repository.
+9. Cross-platform installer behavior.
+10. Compatibility of future bank-switched NES games with the exported
+    interchange formats.
+
+These investigations must be resolved through targeted prototypes
+and tests rather than assumptions.
+
+---
+
+## 28. Status
+
+This document defines the proposed technical architecture for
+Pickle Waterfall's NES Music Editor.
+
+It is intended to guide incremental implementation while preserving:
+
+- Musical timing accuracy.
+- Deterministic gameplay data.
+- Cross-platform compatibility.
+- Authentic NES audio behavior.
+- Independent game-specific compilation.
+- Reliable project persistence.
+- Reproducible builds and releases.
+
+The technical architecture must remain subordinate to the approved
+functional specification and level-format contract.
+
+Changes to implementation technology must not silently alter the
+established user-facing behavior or exported data semantics.

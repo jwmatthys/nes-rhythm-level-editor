@@ -1,0 +1,17 @@
+{
+  "format": "pw-nes-music",
+  "formatVersion": 1,
+  "metadata": { "title": "Invalid Settings", "composer": "Fixture" },
+  "timing": {
+    "bpm": 120,
+    "ticksPerQuarter": 96,
+    "durationTicks": 384,
+    "timeSignatures": [{ "tick": 0, "numerator": 4, "denominator": 4 }]
+  },
+  "channels": {
+    "pulse1": { "duty": 33, "volume": 16, "notes": [] },
+    "pulse2": { "duty": 50, "volume": 12, "notes": [] },
+    "triangle": { "notes": [] },
+    "noise": { "volume": 0, "burstFrames": 5, "envelope": "unknown", "notes": [] }
+  }
+}

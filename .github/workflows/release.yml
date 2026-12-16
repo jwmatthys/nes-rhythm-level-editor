@@ -40,6 +40,12 @@ jobs:
         with:
           targets: ${{ matrix.target }}
 
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+          cache-dependency-path: importer/requirements.txt
+
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
@@ -55,6 +61,8 @@ jobs:
             patchelf
 
       - run: npm ci
+      - run: python -m pip install -r importer/requirements.txt
+      - run: npm run importer:build
 
       - name: Determine release metadata
         id: release

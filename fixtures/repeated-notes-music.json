@@ -1,0 +1,25 @@
+{
+  "format": "pw-nes-music",
+  "formatVersion": 1,
+  "metadata": { "title": "Repeated Notes", "composer": "Fixture" },
+  "timing": {
+    "bpm": 120,
+    "ticksPerQuarter": 96,
+    "durationTicks": 384,
+    "timeSignatures": [{ "tick": 0, "numerator": 4, "denominator": 4 }]
+  },
+  "channels": {
+    "pulse1": {
+      "duty": 50,
+      "volume": 12,
+      "notes": [
+        { "tick": 0, "duration": 48, "pitch": 60 },
+        { "tick": 48, "duration": 48, "pitch": 60 },
+        { "tick": 96, "duration": 48, "pitch": 60 }
+      ]
+    },
+    "pulse2": { "duty": 50, "volume": 12, "notes": [] },
+    "triangle": { "notes": [] },
+    "noise": { "volume": 10, "burstFrames": 6, "envelope": "constant", "notes": [] }
+  }
+}

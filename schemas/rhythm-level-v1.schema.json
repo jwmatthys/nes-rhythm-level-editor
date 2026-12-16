@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://picklewaterfall.invalid/schemas/pw-nes-rhythm-level-v1.schema.json",
+  "title": "NES Rhythm Game Level Export V1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["format", "formatVersion", "game", "metadata", "music", "projectiles"],
+  "properties": {
+    "format": { "const": "pw-nes-rhythm-level" },
+    "formatVersion": { "const": 1 },
+    "game": { "const": "nes-rhythm-game" },
+    "metadata": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["title", "composer", "difficulty"],
+      "properties": {
+        "title": { "type": "string" },
+        "composer": { "type": "string" },
+        "difficulty": { "enum": ["easy", "intermediate", "hard", "extreme"] },
+        "description": { "type": "string" }
+      }
+    },
+    "music": { "$ref": "https://picklewaterfall.invalid/schemas/pw-nes-music-v1.schema.json" },
+    "projectiles": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "arrivalTick", "color", "trajectory", "speed"],
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "arrivalTick": { "type": "integer", "minimum": 0, "multipleOf": 48 },
+          "color": { "enum": ["red", "blue"] },
+          "trajectory": { "type": "integer", "minimum": 1, "maximum": 8 },
+          "speed": { "type": "integer", "minimum": 1, "maximum": 4 }
+        }
+      }
+    }
+  }
+}

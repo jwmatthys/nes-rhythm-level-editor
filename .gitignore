@@ -51,3 +51,4 @@ dist-ssr
 
 # Tauri and Rust build output
 src-tauri/target/
+src-tauri/binaries/pw-musicxml-importer*

@@ -1,0 +1,119 @@
+import json
+import zipfile
+from pathlib import Path
+
+from importer.musicxml_importer import import_request, round_tempo
+
+
+FIXTURES = Path(__file__).parent / "test_fixtures"
+
+
+def import_fixture(name: str):
+    return import_request({
+        "protocolVersion": 1,
+        "operation": "importMusicXML",
+        "inputPath": str(FIXTURES / name),
+    })
+
+
+def test_single_part_normalizes_tempo_and_notes():
+    response = import_fixture("single-part.musicxml")
+    assert response["success"] is True
+    score = response["score"]
+    assert score["timing"]["bpm"] == 120
+    assert score["timing"]["ticksPerQuarter"] == 96
+    assert score["parts"][0]["id"] == "P1"
+    assert score["parts"][0]["displayName"] == "Melody"
+    assert score["parts"][0]["notes"][0]["onsetTick"] == 0
+    assert score["parts"][0]["notes"][0]["durationTicks"] == 96
+    assert score["parts"][0]["notes"][0]["midiPitch"] == 60
+
+
+def test_tied_notes_are_combined():
+    response = import_fixture("tied-notes.musicxml")
+    assert response["success"] is True
+    notes = response["score"]["parts"][0]["notes"]
+    assert notes[0]["onsetTick"] == 0
+    assert notes[0]["durationTicks"] == 192
+    assert len(notes) == 3
+
+
+def test_changing_meters_preserve_measure_boundaries():
+    response = import_fixture("changing-meters.musicxml")
+    assert response["success"] is True
+    signatures = response["score"]["timing"]["timeSignatures"]
+    assert signatures == [
+        {"tick": 0, "numerator": 4, "denominator": 4},
+        {"tick": 384, "numerator": 3, "denominator": 4},
+        {"tick": 672, "numerator": 2, "denominator": 4},
+    ]
+
+
+def test_triplet_is_exactly_32_ticks_per_eighth():
+    response = import_fixture("triplet.musicxml")
+    assert response["success"] is True
+    notes = response["score"]["parts"][0]["notes"]
+    assert [note["onsetTick"] for note in notes] == [0, 32, 64]
+    assert [note["durationTicks"] for note in notes] == [32, 32, 32]
+
+
+def test_repeat_expansion_reorders_playback():
+    response = import_fixture("repeat.musicxml")
+    assert response["success"] is True
+    notes = response["score"]["parts"][0]["notes"]
+    assert [note["onsetTick"] for note in notes] == [0, 96, 192, 288, 384, 480]
+
+
+def test_invalid_chord_is_reported():
+    response = import_fixture("invalid-chord.musicxml")
+    assert response["success"] is False
+    assert any(error["code"] == "UNSUPPORTED_CHORD"
+               for error in response["diagnostics"])
+
+
+def test_invalid_pitch_is_reported():
+    response = import_fixture("invalid-pitch.musicxml")
+    assert response["success"] is False
+    assert any(error["code"] == "INVALID_PITCH"
+               for error in response["diagnostics"])
+
+
+def test_malformed_xml_is_reported():
+    response = import_fixture("malformed.musicxml")
+    assert response["success"] is False
+    assert any(error["code"] in {"MALFORMED_XML", "UNSUPPORTED_MUSICXML"}
+               for error in response["diagnostics"])
+
+
+def test_mxl_archive_is_supported(tmp_path: Path):
+    mxl = tmp_path / "score.mxl"
+    with zipfile.ZipFile(mxl, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("META-INF/container.xml", """<?xml version="1.0"?>
+<container><rootfiles><rootfile full-path="score.musicxml" media-type="application/vnd.recordare.musicxml+xml"/></rootfiles></container>""")
+        archive.writestr("score.musicxml", (FIXTURES / "single-part.musicxml").read_text())
+    response = import_request({
+        "protocolVersion": 1,
+        "operation": "importMusicXML",
+        "inputPath": str(mxl),
+    })
+    assert response["success"] is True
+
+
+def test_tempo_rounding_is_independent_and_half_up():
+    assert round_tempo(None) == 120
+    assert round_tempo(45) == 60
+    assert round_tempo(44) == 30
+    assert round_tempo(75) == 90
+    assert round_tempo(225) == 240
+
+
+def test_duplicate_part_names_keep_distinct_stable_ids():
+    response = import_fixture("duplicate-part-names.musicxml")
+    assert response["success"] is True
+    assert [part["id"] for part in response["score"]["parts"]] == ["P1", "P2"]
+    assert [part["displayName"] for part in response["score"]["parts"]] == ["Lead", "Lead"]
+
+
+def test_multi_staff_part_is_rejected():
+    response = import_fixture("multi-staff.musicxml")
+    assert response["success"] is False

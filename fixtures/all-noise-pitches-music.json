@@ -1,0 +1,31 @@
+{
+  "format": "pw-nes-music",
+  "formatVersion": 1,
+  "metadata": { "title": "Noise Map", "composer": "Fixture" },
+  "timing": {
+    "bpm": 120,
+    "ticksPerQuarter": 96,
+    "durationTicks": 768,
+    "timeSignatures": [{ "tick": 0, "numerator": 4, "denominator": 4 }]
+  },
+  "channels": {
+    "pulse1": { "duty": 50, "volume": 12, "notes": [] },
+    "pulse2": { "duty": 50, "volume": 12, "notes": [] },
+    "triangle": { "notes": [] },
+    "noise": {
+      "volume": 10,
+      "burstFrames": 6,
+      "envelope": "hardwareDecay",
+      "notes": [
+        { "tick": 0, "pitch": 48 }, { "tick": 48, "pitch": 49 },
+        { "tick": 96, "pitch": 50 }, { "tick": 144, "pitch": 51 },
+        { "tick": 192, "pitch": 52 }, { "tick": 240, "pitch": 53 },
+        { "tick": 288, "pitch": 54 }, { "tick": 336, "pitch": 55 },
+        { "tick": 384, "pitch": 56 }, { "tick": 432, "pitch": 57 },
+        { "tick": 480, "pitch": 58 }, { "tick": 528, "pitch": 59 },
+        { "tick": 576, "pitch": 60 }, { "tick": 624, "pitch": 61 },
+        { "tick": 672, "pitch": 62 }, { "tick": 720, "pitch": 63 }
+      ]
+    }
+  }
+}

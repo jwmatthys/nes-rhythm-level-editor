@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<score-partwise version="4.0">
+  <part-list><score-part id="P1"><part-name>Repeat</part-name></score-part></part-list>
+  <part id="P1">
+    <measure number="1"><barline><bar-style>light-light</bar-style><repeat direction="forward"/></barline><attributes><divisions>4</divisions><time><beats>4</beats><beat-type>4</beat-type></time></attributes><note><pitch><step>C</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type></note></measure>
+    <measure number="2"><barline><repeat direction="backward"/></barline><note><pitch><step>D</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type></note></measure>
+  </part>
+</score-partwise>

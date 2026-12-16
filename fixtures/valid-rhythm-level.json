@@ -1,0 +1,27 @@
+{
+  "format": "pw-nes-rhythm-level",
+  "formatVersion": 1,
+  "game": "nes-rhythm-game",
+  "metadata": { "title": "Valid Level", "composer": "Fixture", "difficulty": "intermediate" },
+  "music": {
+    "format": "pw-nes-music",
+    "formatVersion": 1,
+    "metadata": { "title": "Valid Level", "composer": "Fixture" },
+    "timing": {
+      "bpm": 120,
+      "ticksPerQuarter": 96,
+      "durationTicks": 768,
+      "timeSignatures": [{ "tick": 0, "numerator": 4, "denominator": 4 }]
+    },
+    "channels": {
+      "pulse1": { "duty": 50, "volume": 12, "notes": [] },
+      "pulse2": { "duty": 50, "volume": 12, "notes": [] },
+      "triangle": { "notes": [] },
+      "noise": { "volume": 10, "burstFrames": 6, "envelope": "constant", "notes": [] }
+    }
+  },
+  "projectiles": [
+    { "id": "projectile-001", "arrivalTick": 384, "color": "red", "trajectory": 1, "speed": 1 },
+    { "id": "projectile-002", "arrivalTick": 432, "color": "blue", "trajectory": 5, "speed": 3 }
+  ]
+}

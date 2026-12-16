@@ -5,18 +5,34 @@
 Read `LEVEL-FORMAT.md`, `EDITOR-FUNCTIONAL-SPEC.md`, and
 `TECHNICAL-ARCHITECTURE.md` before implementation. Documentation in
 `rhythm-game-docs/` is compatibility reference material, not a specification
-for the editor to implement the NES game.
+for implementing the NES game inside this repository.
 
-## Workflow
+## Browser-first workflow
 
-- Implement one architecture roadmap phase at a time.
-- Preserve existing working behavior.
-- Prefer small, reviewable changes.
-- Keep React presentation separate from domain logic.
-- Use strict TypeScript and deterministic functions.
-- Add tests for implemented behavior.
+- Prefer `npm run dev` for iterative frontend and domain development and keep
+  Vite running to use HMR.
+- Test browser-compatible behavior in the browser.
+- Run focused TypeScript, lint, and unit checks during iteration.
+- Run the full test suite before completing a phase.
+- Use `npm run tauri:dev` for native filesystem, sidecar, and desktop behavior.
+- Build the complete Tauri application only when native or packaging changes
+  require it.
+- Use GitHub Actions for cross-platform build verification.
+- Browser success does not establish desktop or cross-platform success.
 
-## Required commands
+## Importer workflow
+
+```sh
+python3 -m pip install -r importer/requirements.txt
+cd importer && python3 -m pytest -q
+npm run importer:build
+npm run tauri:dev
+```
+
+Develop importer behavior with Python tests and direct CLI execution. Use
+Tauri development mode only for native integration.
+
+## Final commands
 
 ```sh
 npm ci
@@ -28,6 +44,5 @@ cargo check --manifest-path src-tauri/Cargo.toml
 npm run tauri:build
 ```
 
-Do not require Python/music21 or cc65 for Phase 1. The future sidecar and NES
-preview boundaries must remain cross-platform and must not copy the NES game
-source into this repository.
+Do not require system Python or cc65 at runtime. Cross-platform packaging
+requires corresponding GitHub Actions verification.

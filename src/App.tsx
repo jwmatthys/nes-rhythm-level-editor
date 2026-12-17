@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
-import { getCurrentWindow } from '@tauri-apps/api/window'
+import { getCurrentWebview } from '@tauri-apps/api/webview'
+import { getCurrentWindow, LogicalSize } from '@tauri-apps/api/window'
 import { message, open, save } from '@tauri-apps/plugin-dialog'
 import previewScoreData from './app/fixtures/preview-score.json'
 import { createSessionFromBrowserFixture, createSessionFromImport } from './app/importFlow'
@@ -21,6 +22,8 @@ import { APPLICATION_DESCRIPTION, APPLICATION_NAME } from './app/application'
 import './App.css'
 
 const PROJECT_FILTER = [{ name: 'NES Music Level Editor Project', extensions: ['pwnme'] }]
+const WELCOME_SIZE = new LogicalSize(584, 480)
+const EDITOR_SIZE = new LogicalSize(1280, 800)
 
 interface RecoveryItem {
   id: string
@@ -65,6 +68,8 @@ function App() {
   const requestSaveRef = useRef<() => void>(() => {})
   const requestCloseRef = useRef<() => void>(() => {})
   const menuActionRef = useRef<(action: string) => void>(() => {})
+  const windowSizeOperation = useRef(Promise.resolve())
+  const windowShowsEditor = useRef(false)
   const desktop = isTauri()
   const browserFixtureEnabled = import.meta.env.DEV && !desktop
   const startupBlocked = desktop && (recoveryItems === null || recoveryItems.length > 0)
@@ -117,6 +122,41 @@ function App() {
       })
     }
   }, [session, desktop])
+
+  const hasSession = session !== null
+  useEffect(() => {
+    if (!desktop || windowShowsEditor.current === hasSession) return
+    windowShowsEditor.current = hasSession
+    windowSizeOperation.current = windowSizeOperation.current.then(async () => {
+      const window = getCurrentWindow()
+      if (hasSession) {
+        await window.setResizable(true)
+        await window.setSize(EDITOR_SIZE)
+        await window.center()
+      } else {
+        if (await window.isFullscreen()) await window.setFullscreen(false)
+        if (await window.isMaximized()) await window.unmaximize()
+        await window.setSize(WELCOME_SIZE)
+        await window.setResizable(false)
+      }
+    }).catch((cause: unknown) => {
+      console.error('Could not update the window size or position:', cause)
+      setError('Could not update the window size or position. Check your window settings.')
+    })
+  }, [desktop, hasSession])
+
+  useEffect(() => {
+    if (!desktop || !session) return
+    const canRestoreFocus = () => sessionRef.current === session && !operation.current &&
+      !document.querySelector('[role="dialog"], dialog[open]')
+    windowSizeOperation.current = windowSizeOperation.current.then(async () => {
+      if (!canRestoreFocus() || !await getCurrentWindow().isFocused() || !canRestoreFocus()) return
+      await getCurrentWebview().setFocus()
+    }).catch((cause: unknown) => {
+      console.error('Could not restore editor keyboard focus:', cause)
+      setError('Could not restore editor keyboard focus. Click the editor to continue.')
+    })
+  }, [desktop, session])
 
   useEffect(() => {
     if (!desktop) return

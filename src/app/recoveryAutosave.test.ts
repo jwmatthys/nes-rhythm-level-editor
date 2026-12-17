@@ -51,14 +51,18 @@ describe('recovery autosave scheduling', () => {
     await autosave.stop()
   })
 
-  it('does not autosave transient changes in a clean project', async () => {
+  it('does not autosave transient selection, Mute, or Solo changes in a clean project', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
     const { session, writes, transport } = setup()
     const state = session.getSnapshot()
     await session.restore(await createProjectSnapshot(state.session, state.projectId), '/saved.pwnme')
     const autosave = new RecoveryAutosave(session, vi.fn(), transport)
     session.dispatch({ type: 'select-projectiles', ids: [] })
+    session.dispatch({ type: 'toggle-mute', channel: 'pulse1' })
+    session.dispatch({ type: 'toggle-solo', channel: 'noise' })
     await vi.advanceTimersByTimeAsync(60_000)
+    expect(session.getSnapshot().revision).toBe(state.revision)
+    expect(session.isDirty()).toBe(false)
     expect(writes).toHaveLength(0)
     await autosave.stop()
   })

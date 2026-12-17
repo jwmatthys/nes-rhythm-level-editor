@@ -27,8 +27,19 @@ function projectData(session: EditorSession): EditorProjectData {
     projectiles: session.projectiles,
     metadata: session.metadata,
     difficulty: session.difficulty,
-    previewTracks: session.previewTracks,
+    previewTracks: persistedPreviewTracks(session.previewTracks),
     view: { ...session.view, playheadTick: 0 },
+  }
+}
+
+function persistedPreviewTracks(
+  tracks: EditorSession['previewTracks'],
+): EditorProjectData['previewTracks'] {
+  return {
+    pulse1: { ...tracks.pulse1, muted: false, solo: false },
+    pulse2: { ...tracks.pulse2, muted: false, solo: false },
+    triangle: { ...tracks.triangle, muted: false, solo: false },
+    noise: { ...tracks.noise, muted: false, solo: false },
   }
 }
 
@@ -39,7 +50,7 @@ export function projectFingerprint(session: EditorSession): string {
     projectiles: session.projectiles,
     metadata: session.metadata,
     difficulty: session.difficulty,
-    previewTracks: session.previewTracks,
+    previewTracks: persistedPreviewTracks(session.previewTracks),
     view: session.view,
   })
 }
@@ -68,7 +79,7 @@ export async function restoreProjectSnapshot(snapshot: ProjectContainer): Promis
     projectiles: data.projectiles,
     metadata: data.metadata,
     difficulty: data.difficulty,
-    previewTracks: data.previewTracks,
+    previewTracks: persistedPreviewTracks(data.previewTracks),
     playheadTick: 0,
     view: { zoom: data.view.zoom, horizontalScroll: data.view.horizontalScroll },
     restoredView: true,
@@ -148,7 +159,7 @@ export class ProjectSession {
         break
       case 'toggle-mute':
       case 'toggle-solo':
-        changed = previous.previewTracks[action.channel] !== session.previewTracks[action.channel]
+        changed = false
         break
       default:
         changed = projectFingerprint(previous) !== projectFingerprint(session)

@@ -179,8 +179,9 @@ Deferred:
 
 ## Phase 6 — Project Persistence
 
-Status: **complete**. Phase 7A, 7B, 7C, and 7D are complete. Phase 7E and later
-playback work remains deferred pending explicit authorization.
+Status: **complete**. Phases 7A through 7E are implemented. Pause/Resume,
+master volume, full playback editing locks, and cross-platform desktop audio
+acceptance remain.
 
 Completed subphases:
 
@@ -205,7 +206,7 @@ Implemented:
   Restores validate before replacement and reset selection and history.
 - Phase 6C adds Open, Save, Save As, Cmd/Ctrl+S, a native File menu, project
   status, and unsaved-change protection for project replacement and window
-  close. The macOS application Quit menu uses the same protection.
+  close. File > Quit and the macOS application Quit menu use the same protection.
   Save As requires a distinct `.pwnme` path. Its path comparison conservatively
   treats case-only differences as identical on case-sensitive filesystems.
 - Opening and importing validate a candidate before replacing the current
@@ -346,7 +347,9 @@ Not included:
 - Changes to persisted preview settings or project format.
 - AudioWorklet output or native desktop acceptance testing.
 
-These are deferred to Phase 7C. Existing saved preview settings are unchanged.
+The transport and Mute/Solo integration were completed in Phases 7C and 7E.
+Historical project Mute/Solo values remain readable but are ignored on restore
+and saved with both flags off.
 
 ## Phase 7C — Basic Play/Stop Transport Integration
 
@@ -386,9 +389,9 @@ Verified locally:
 
 Remaining:
 
-- Phase 7D active seeking is implemented below. Pause/Resume, Mute/Solo
-  integration and persistence migration, master volume, and full playback
-  editing locks remain deferred.
+- Phase 7D active seeking and Phase 7E Mute/Solo integration are implemented
+  below. Pause/Resume, master volume, and full playback editing locks remain
+  deferred.
 
 ## Phase 7D — Seeking During Playback
 
@@ -437,6 +440,40 @@ Remaining:
 - Manually verify audible seeking on desktop, including rapid seeks, sustained
   attacks, rests, and original-start restoration. Cross-platform playback
   acceptance remains for CI and platform testing.
-- Phase 7E and later features remain deferred, including Pause/Resume,
-  Mute/Solo playback integration and persistence migration, master volume,
-  and full playback editing locks.
+- Phase 7E live Mute/Solo integration is implemented below. Pause/Resume,
+  master volume, and full playback editing locks remain deferred.
+
+## Phase 7E — Live Mute/Solo Integration
+
+Status: **implemented**. Automated verification passed, and the user confirmed
+that live Mute/Solo works during playback.
+
+Implemented:
+
+- A deterministic resolver applies explicit Mute before Solo across the four
+  NES channels. On each track, enabling Mute clears Solo and enabling Solo
+  clears Mute.
+- The APU adapter's existing pre-mixer gates are driven before PCM generation.
+- Effective Mute/Solo changes replace the active stream at the
+  AudioContext-derived tick, reusing the AudioContext and preserving the
+  original Play start for Stop and completion. Startup changes are applied
+  before the first stream is generated, and unchanged audible-channel sets do
+  not rebuild.
+- Active notes are reconstructed with their original ending frames, and each
+  replacement uses the existing 20 ms stream fade-in. Because the APU is
+  rebuilt as a whole, unaffected sustained channels also receive fresh attacks.
+- Mute/Solo flags do not affect dirty fingerprints, revisions, Undo/Redo,
+  manual saves, or recovery. New saves write both flags off; historical values
+  are accepted and ignored on restore without changing the container format.
+- Focused resolver, APU gating, playback lifecycle, React control, project
+  persistence, and recovery tests cover the behavior and compatibility cases.
+
+Verified locally:
+
+- `npm run typecheck`, `npm run lint`, `npm test`, and `npm run build` passed;
+  the frontend suite passed all 257 tests across 26 files.
+- The isolated JSNES APU prototype passed all 18 tests.
+- `cargo check --manifest-path src-tauri/Cargo.toml` passed.
+- `npm run tauri:build` produced the macOS Apple Silicon application and DMG.
+
+The user confirmed live Mute/Solo during playback.

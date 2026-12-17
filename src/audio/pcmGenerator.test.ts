@@ -53,7 +53,7 @@ function render(
   const adapter = new JsnesApuAdapter(sampleRate)
   const generator = new PcmGenerator(compilation, input.channels, sampleRate, () => adapter)
   try {
-    if (audibility) adapter.setChannelAudibility(audibility)
+    if (audibility) generator.setChannelAudibility(audibility)
     const leftBlocks: Float32Array[] = []
     const rightBlocks: Float32Array[] = []
     let completed = false

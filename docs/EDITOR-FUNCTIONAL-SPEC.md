@@ -111,6 +111,11 @@ full-height MIDI editing surfaces.
 
 Launching the application opens a welcome screen.
 
+The desktop welcome window is compact and non-resizable. Opening or creating a
+project changes it to a centered, resizable 1280 × 800 logical-pixel editor window.
+Returning to the welcome screen restores its compact, non-resizable size.
+Opening a project places keyboard focus in the editor when its window is active.
+
 Primary actions:
 
 - New Project
@@ -136,6 +141,9 @@ The welcome screen remains accessible through the File menu.
 Opening or creating another project replaces the active session only after
 unsaved changes have been safely handled. A failed or cancelled operation
 leaves the active project intact.
+
+File > Quit (Cmd+Q on macOS, Ctrl+Q on Windows and Linux) uses the same
+unsaved-change protection as closing the window.
 
 ---
 
@@ -584,9 +592,11 @@ eventual NES export.
 
 ### 8.1 Mute
 
-Each music track has an M button at the upper-right of its controls.
+Each music track has an M button in its controls.
 
 Mute affects editor audio preview only.
+
+Enabling Mute clears Solo on the same track.
 
 Muted tracks:
 
@@ -598,7 +608,7 @@ Muted tracks:
 
 Each music track has an S button next to M.
 
-Enabling Solo unmutes that track; enabling Mute clears its Solo state.
+Enabling Solo clears Mute on the same track.
 The active Solo button is red.
 
 When one or more tracks are soloed:
@@ -611,12 +621,12 @@ Clearing all Solo buttons restores the ordinary mute configuration.
 
 ### 8.3 Persistence
 
-Mute and Solo states are saved in the editable project.
+Mute and Solo are transient preview controls. New and reopened projects start
+with all tracks unmuted and unsoloed. Historical Mute/Solo values in project
+files are ignored; the existing project fields are retained for compatibility
+and saved with both flags off.
 
 They are excluded from exported NES music and game levels.
-
-Phase 7B does not migrate or connect these persisted settings to playback;
-that integration remains deferred to Phase 7C.
 
 ---
 
@@ -1108,6 +1118,7 @@ A compact single-row toolbar appears above the timeline.
 
 Controls:
 
+- Rewind to beginning.
 - Play.
 - Stop.
 - Musical position display.
@@ -1157,7 +1168,7 @@ The display must account for changing meters.
 
 ## 17. Editor Audio Playback
 
-### Phase 7C and 7D transport
+### Phase 7C, 7D, and 7E transport
 
 Phase 7C connects Play and Stop to the production compiler, JSNES APU adapter,
 continuous PCM generator, and bounded Web Audio scheduler. Phase 7D adds active
@@ -1167,9 +1178,20 @@ Stop, natural completion, and errors restore the original starting tick,
 including after one or more seeks. Historical saved playhead fields are
 ignored when opening and written as zero for compatibility.
 
-Play/Stop transport does not provide Pause/Resume. Mute/Solo, master volume,
-full editing locks, and migration of historical preview settings remain
-deferred.
+Phase 7E connects Mute/Solo to pre-mixer channel gating. Mute takes precedence
+over Solo, and changing effective audibility during playback replaces the
+stream at the current audio-clock position. The replacement uses the existing
+20 ms fade-in and reconstructs sustained notes from that tick; this also
+restarts unaffected sustained channels because the APU stream is rebuilt.
+Mute/Solo state does not affect project dirty state, recovery, or saved
+settings, and historical values are ignored.
+
+Play/Stop transport does not provide Pause/Resume. Master volume and full
+playback editing locks remain deferred.
+
+Space starts playback or stops it and restores the original starting tick.
+Focused controls retain their normal Space behavior; text entry, dialogs, and
+modified shortcuts are not intercepted.
 
 ### 17.1 Audio engine
 
@@ -1202,6 +1224,8 @@ Clicking the timeline ruler while stopped sets the playhead without starting
 audio. Clicking it during playback immediately cancels queued audio and
 continues playback from the selected tick. The ruler's existing tick mapping
 clamps pointer positions to the composition and rounds them to integer ticks.
+Rewind and the W shortcut seek to the beginning in the same way, preserving
+the original Play start as the restoration point during playback.
 
 Pressing Play or Space begins playback from that position.
 
@@ -1770,7 +1794,8 @@ scope.
 
 | Shortcut | Action |
 |---|---|
-| Space | Play/Pause |
+| Space | Play/Stop |
+| W | Rewind to beginning |
 | Left Arrow | Nudge selected projectiles one eighth earlier |
 | Right Arrow | Nudge selected projectiles one eighth later |
 | Shift+Left | Navigate selected projectiles to previous applicable downbeat |
@@ -1783,6 +1808,7 @@ scope.
 | Cmd/Ctrl+Z | Undo |
 | Cmd/Ctrl+Shift+Z | Redo |
 | Cmd/Ctrl+S | Save project |
+| Cmd/Ctrl+Q | Quit |
 | Ctrl/Cmd+Wheel | Horizontal zoom |
 | Mouse wheel | Horizontal scroll |
 | Shift+Wheel | Horizontal scroll |

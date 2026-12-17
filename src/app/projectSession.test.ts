@@ -107,12 +107,37 @@ describe('project session integration', () => {
     expect(snapshot.project).toMatchObject({
       tempo: 180, channels: { triangle: { assignedPartId: 'P-extra' }, pulse1: { duty: 25 } },
       metadata: { title: 'Title', composer: 'Composer', description: 'Notes' }, difficulty: 'hard',
-      previewTracks: { pulse1: { muted: true }, pulse2: { solo: true } },
+      previewTracks: {
+        pulse1: { muted: false, solo: false },
+        pulse2: { muted: false, solo: false },
+      },
       view: { playheadTick: 0, zoom: 2, horizontalScroll: 50 },
       projectiles: [projectile],
     })
-    const restored = await restoreProjectSnapshot(snapshot)
+    const legacySnapshot = structuredClone(snapshot)
+    legacySnapshot.project = {
+      ...legacySnapshot.project,
+      previewTracks: {
+        ...legacySnapshot.project.previewTracks,
+        pulse1: {
+          ...legacySnapshot.project.previewTracks.pulse1,
+          muted: true,
+          solo: true,
+        },
+        pulse2: {
+          ...legacySnapshot.project.previewTracks.pulse2,
+          solo: true,
+        },
+      },
+    }
+    const restored = await restoreProjectSnapshot(legacySnapshot)
     expect(restored.score).toEqual(score)
+    expect(restored.previewTracks).toMatchObject({
+      pulse1: { muted: false, solo: false },
+      pulse2: { muted: false, solo: false },
+      triangle: { muted: false, solo: false },
+      noise: { muted: false, solo: false },
+    })
     expect(restored.selectedProjectileIds).toEqual([])
     expect(restored.undoStack).toEqual([])
     expect(restored.redoStack).toEqual([])
@@ -156,9 +181,11 @@ describe('project session integration', () => {
     session.dispatch({ type: 'redo' })
     expect(session.isDirty()).toBe(true)
     session.dispatch({ type: 'undo' })
+    const revision = session.getSnapshot().revision
     session.dispatch({ type: 'toggle-mute', channel: 'pulse1' })
-    expect(session.isDirty()).toBe(true)
-    session.dispatch({ type: 'toggle-mute', channel: 'pulse1' })
+    session.dispatch({ type: 'toggle-solo', channel: 'pulse1' })
+    expect(session.getSnapshot().session.previewTracks.pulse1).toMatchObject({ muted: false, solo: true })
+    expect(session.getSnapshot().revision).toBe(revision)
     expect(session.isDirty()).toBe(false)
     session.dispatch({ type: 'set-view', zoom: 2, horizontalScroll: 50 })
     expect(session.isDirty()).toBe(true)

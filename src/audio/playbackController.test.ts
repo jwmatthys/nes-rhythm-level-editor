@@ -8,6 +8,7 @@ import type {
   PlaybackState,
 } from './playbackController'
 import type { GeneratedPcmBlock, PcmBlockSource } from './pcmGenerator'
+import type { ChannelAudibility } from './jsnesApu'
 import type {
   AudioBufferPort,
   AudioBufferSourcePort,
@@ -58,6 +59,7 @@ class FakePcmSource implements PcmBlockSource {
   readonly durationFrames: number
   cursor = 0
   disposeCount = 0
+  audibility: ChannelAudibility | null = null
 
   constructor(sampleRate: number, durationFrames: number) {
     this.sampleRate = sampleRate
@@ -81,6 +83,10 @@ class FakePcmSource implements PcmBlockSource {
 
   reset(): void {
     this.cursor = 0
+  }
+
+  setChannelAudibility(audibility: ChannelAudibility): void {
+    this.audibility = { ...audibility }
   }
 
   dispose(): void {
@@ -245,12 +251,15 @@ function createHarness({
   const notices: PlaybackNotice[] = []
   const compilations: ReturnType<typeof import('./compileEvents').compileAudioEvents>[] = []
   const sampleRates: number[] = []
+  const sources: FakePcmSource[] = []
   const controller = new PlaybackController({
     audioContextFactory: () => context,
     generatorFactory: (compilation, _configuration, rate) => {
       compilations.push(compilation)
       sampleRates.push(rate)
-      return new FakePcmSource(rate, Number(compilation.durationFrames ?? 0))
+      const source = new FakePcmSource(rate, Number(compilation.durationFrames ?? 0))
+      sources.push(source)
+      return source
     },
     animationFrames,
     schedulerOptions: { timers },
@@ -268,6 +277,7 @@ function createHarness({
     notices,
     compilations,
     sampleRates,
+    sources,
     snapshot: { score, tempo: score.timing.bpm, channels },
   }
 }
@@ -404,6 +414,120 @@ describe('basic playback transport', () => {
     harness.controller.stop()
     expect(harness.positions.at(-1)).toBe(192)
     expect(harness.context.closeCount).toBe(1)
+  })
+
+  it('rebuilds Mute/Solo changes at the audio-clock tick and preserves the original Play start', async () => {
+    const harness = createHarness({ score: SEEK_SCORE })
+    await harness.controller.play(harness.snapshot, 192)
+    const originalSources = [...harness.context.sources]
+    const streamStart = originalSources[0].startTime
+    expect(streamStart).not.toBeNull()
+    harness.context.currentTime = streamStart! + 0.625
+
+    expect(harness.controller.setChannelAudibility({
+      pulse1: false,
+      pulse2: true,
+      triangle: true,
+      noise: true,
+    })).toBe(true)
+
+    expect(harness.positions).toEqual([312])
+    expect(originalSources.every((source) => source.stopped)).toBe(true)
+    expect(harness.compilations).toHaveLength(2)
+    expect(harness.compilations[1].events).toEqual(expect.arrayContaining([
+      expect.objectContaining({ frame: 0n, kind: 'noteOn', channel: 'pulse1', noteId: 'sustain' }),
+      expect.objectContaining({ tick: 384, kind: 'noteOff', channel: 'pulse1', noteId: 'sustain' }),
+    ]))
+    expect(harness.sources[1].audibility).toEqual({
+      pulse1: false,
+      pulse2: true,
+      triangle: true,
+      noise: true,
+    })
+    expect(harness.controller.setChannelAudibility({
+      pulse1: false,
+      pulse2: true,
+      triangle: true,
+      noise: true,
+    })).toBe(true)
+    expect(harness.compilations).toHaveLength(2)
+
+    harness.controller.stop()
+    expect(harness.positions.at(-1)).toBe(192)
+    expect(harness.context.closeCount).toBe(1)
+  })
+
+  it('reconstructs unaffected sustained channels when a Mute change replaces the stream', async () => {
+    const backing = {
+      id: 'backing',
+      displayName: 'Backing',
+      percussion: false,
+      notes: [{
+        id: 'backing-note',
+        sourcePartId: 'backing',
+        onsetTick: 96,
+        durationTicks: 288,
+        midiPitch: 62,
+      }],
+    }
+    const score: NormalizedScore = {
+      ...SEEK_SCORE,
+      parts: [...SEEK_SCORE.parts, backing],
+    }
+    const channels: NESChannelConfiguration = {
+      ...CHANNELS,
+      pulse2: { duty: 50, volume: 10, assignedPartId: backing.id },
+    }
+    const harness = createHarness({ score, channels })
+    await harness.controller.play(harness.snapshot, 192)
+
+    expect(harness.controller.setChannelAudibility({
+      pulse1: false,
+      pulse2: true,
+      triangle: true,
+      noise: true,
+    })).toBe(true)
+
+    expect(harness.compilations[1].events
+      .filter(({ frame, kind }) => frame === 0n && kind === 'noteOn')
+      .map(({ channel }) => channel))
+      .toEqual(['pulse1', 'pulse2'])
+    harness.controller.dispose()
+  })
+
+  it('applies the latest Mute/Solo state after an asynchronous AudioContext resume', async () => {
+    const harness = createHarness()
+    let resume!: () => void
+    harness.context.resumeGate = new Promise<void>((resolve) => { resume = resolve })
+    const starting = harness.controller.play(harness.snapshot, 0)
+    expect(harness.controller.state).toBe('starting')
+
+    expect(harness.controller.setChannelAudibility({
+      pulse1: false,
+      pulse2: true,
+      triangle: true,
+      noise: true,
+    })).toBe(true)
+    resume()
+    await starting
+
+    expect(harness.sources[0].audibility?.pulse1).toBe(false)
+    harness.controller.dispose()
+  })
+
+  it('uses a Mute/Solo state set while stopped on the next Play', async () => {
+    const harness = createHarness()
+    harness.controller.setChannelAudibility({
+      pulse1: false,
+      pulse2: true,
+      triangle: true,
+      noise: true,
+    })
+
+    await harness.controller.play(harness.snapshot, 0)
+
+    expect(harness.sources[0].audibility?.pulse1).toBe(false)
+    harness.controller.dispose()
   })
 
   it('supports backward, repeated, same-position, and zero seeks without overlapping sources', async () => {

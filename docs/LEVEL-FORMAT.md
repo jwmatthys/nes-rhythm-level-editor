@@ -54,7 +54,8 @@ A self-contained project containing:
 - Projectile events.
 - Level metadata.
 - Editor workspace settings.
-- Preview-only mute and solo settings.
+- Preview settings. Mute and Solo fields are retained for project compatibility,
+  but active values are transient, saved off, and ignored when reopening.
 
 The project format is private to the editor and may evolve independently
 of the interchange formats.
@@ -825,12 +826,13 @@ The editable project must contain:
 - Projectile events.
 - Level metadata.
 - Selected tempo.
-- Preview mute/solo states.
+- Preview settings, with Mute/Solo flags written off for compatibility.
 - Editor zoom and scroll state.
 
 The playhead is transient editor state. For compatibility, the current
 project container still accepts its historical `view.playheadTick` field,
 ignores its value when opening a project, and writes zero when saving.
+Mute/Solo flags are also transient and historical values are ignored.
 
 Recovery snapshots are stored separately from manually saved projects and
 use atomic replacement. Autosave must not overwrite the project file.

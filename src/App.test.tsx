@@ -13,6 +13,15 @@ import App from './App'
 const mocks = vi.hoisted(() => ({
   invoke: vi.fn(),
   setTitle: vi.fn(),
+  setSize: vi.fn(),
+  center: vi.fn(),
+  isFocused: vi.fn(),
+  setWebviewFocus: vi.fn(),
+  setResizable: vi.fn(),
+  isFullscreen: vi.fn(),
+  setFullscreen: vi.fn(),
+  isMaximized: vi.fn(),
+  unmaximize: vi.fn(),
   destroy: vi.fn(),
   onCloseRequested: vi.fn(),
   listen: vi.fn(),
@@ -22,10 +31,24 @@ vi.mock('@tauri-apps/api/core', async (original) => ({
   isTauri: () => true,
   invoke: mocks.invoke,
 }))
-vi.mock('@tauri-apps/api/window', () => ({
+vi.mock('@tauri-apps/api/window', async (original) => ({
+  ...await original<typeof import('@tauri-apps/api/window')>(),
   getCurrentWindow: () => ({
-    setTitle: mocks.setTitle, destroy: mocks.destroy, onCloseRequested: mocks.onCloseRequested,
+    setTitle: mocks.setTitle,
+    setSize: mocks.setSize,
+    center: mocks.center,
+    isFocused: mocks.isFocused,
+    setResizable: mocks.setResizable,
+    isFullscreen: mocks.isFullscreen,
+    setFullscreen: mocks.setFullscreen,
+    isMaximized: mocks.isMaximized,
+    unmaximize: mocks.unmaximize,
+    destroy: mocks.destroy,
+    onCloseRequested: mocks.onCloseRequested,
   }),
+}))
+vi.mock('@tauri-apps/api/webview', () => ({
+  getCurrentWebview: () => ({ setFocus: mocks.setWebviewFocus }),
 }))
 vi.mock('@tauri-apps/api/event', () => ({ listen: mocks.listen }))
 vi.mock('@tauri-apps/plugin-dialog', () => ({ open: vi.fn(), save: vi.fn(), message: vi.fn() }))
@@ -76,6 +99,15 @@ beforeEach(() => {
   mocks.onCloseRequested.mockResolvedValue(vi.fn())
   mocks.listen.mockResolvedValue(vi.fn())
   mocks.setTitle.mockResolvedValue(undefined)
+  mocks.setSize.mockResolvedValue(undefined)
+  mocks.center.mockResolvedValue(undefined)
+  mocks.isFocused.mockResolvedValue(true)
+  mocks.setWebviewFocus.mockResolvedValue(undefined)
+  mocks.setResizable.mockResolvedValue(undefined)
+  mocks.isFullscreen.mockResolvedValue(false)
+  mocks.setFullscreen.mockResolvedValue(undefined)
+  mocks.isMaximized.mockResolvedValue(false)
+  mocks.unmaximize.mockResolvedValue(undefined)
   mocks.destroy.mockResolvedValue(undefined)
   mocks.invoke.mockImplementation(async (command: string, args: unknown, options?: { headers: Record<string, string> }) => {
     if (command === 'initialize_recent_projects') return
@@ -220,7 +252,9 @@ describe('project information', () => {
   it('keeps drafts local, handles Escape, cancel and unchanged saves, and traps focus', async () => {
     await importProject()
     await firstSave()
-    fireEvent.click(screen.getByRole('button', { name: 'Untitled' }))
+    const projectTitle = screen.getByRole('button', { name: 'Untitled' })
+    projectTitle.focus()
+    fireEvent.click(projectTitle)
     let dialog = screen.getByRole('dialog', { name: 'Project Information' })
     const first = within(dialog).getByRole('button', { name: 'Close Project Information' })
     const last = within(dialog).getByRole('button', { name: 'Save Changes' })
@@ -484,6 +518,102 @@ describe('manual project workflow', () => {
     await screen.findByRole('button', { name: 'New Project' })
     expect(screen.getByRole('button', { name: 'Open Project' })).toBeTruthy()
     expect(message).toHaveBeenCalledTimes(2)
+  })
+
+  it('switches between a resizable editor and the fixed welcome size', async () => {
+    await importProject()
+    await waitFor(() => expect(mocks.setWebviewFocus).toHaveBeenCalledOnce())
+    expect(mocks.setResizable).toHaveBeenNthCalledWith(1, true)
+    expect(mocks.setSize).toHaveBeenNthCalledWith(1, expect.objectContaining({ width: 1280, height: 800 }))
+    expect(mocks.setResizable.mock.invocationCallOrder[0]).toBeLessThan(mocks.setSize.mock.invocationCallOrder[0])
+    expect(mocks.setSize.mock.invocationCallOrder[0]).toBeLessThan(mocks.center.mock.invocationCallOrder[0])
+    expect(mocks.center.mock.invocationCallOrder[0]).toBeLessThan(mocks.setWebviewFocus.mock.invocationCallOrder[0])
+    expect(document.activeElement).toBe(screen.getByRole('main'))
+
+    mocks.isFullscreen.mockResolvedValue(true)
+    mocks.isMaximized.mockResolvedValue(true)
+    vi.mocked(message).mockResolvedValueOnce('Discard Changes')
+    chooseFileAction('Welcome Screen')
+    await screen.findByRole('button', { name: 'New Project' })
+    await waitFor(() => expect(mocks.setResizable).toHaveBeenCalledTimes(2))
+    expect(mocks.setFullscreen).toHaveBeenCalledWith(false)
+    expect(mocks.unmaximize).toHaveBeenCalledOnce()
+    expect(mocks.setSize).toHaveBeenNthCalledWith(2, expect.objectContaining({ width: 584, height: 480 }))
+    expect(mocks.setResizable).toHaveBeenNthCalledWith(2, false)
+    expect(mocks.center).toHaveBeenCalledOnce()
+    expect(mocks.setSize.mock.invocationCallOrder[1]).toBeLessThan(mocks.setResizable.mock.invocationCallOrder[1])
+  })
+
+  it('serializes window transitions when returning while the editor resize is pending', async () => {
+    let finishResize!: () => void
+    mocks.setSize.mockReturnValueOnce(new Promise<void>((resolve) => { finishResize = resolve }))
+    await importProject()
+    await waitFor(() => expect(mocks.setSize).toHaveBeenCalledTimes(1))
+    vi.mocked(message).mockResolvedValueOnce('Discard Changes')
+    chooseFileAction('Welcome Screen')
+    await screen.findByRole('button', { name: 'New Project' })
+    expect(mocks.setResizable).toHaveBeenCalledTimes(1)
+    await act(async () => { finishResize(); await Promise.resolve() })
+    await waitFor(() => expect(mocks.setResizable).toHaveBeenLastCalledWith(false))
+    expect(mocks.setSize).toHaveBeenLastCalledWith(expect.objectContaining({ width: 584, height: 480 }))
+    expect(mocks.setWebviewFocus).not.toHaveBeenCalled()
+  })
+
+  it('restores focus when replacing a project without resizing again', async () => {
+    await importProject()
+    await waitFor(() => expect(mocks.setWebviewFocus).toHaveBeenCalledOnce())
+    vi.mocked(open).mockResolvedValueOnce('/another.musicxml')
+    vi.mocked(message).mockResolvedValueOnce('Discard Changes')
+    chooseFileAction('New Project')
+    await waitFor(() => expect(mocks.setWebviewFocus).toHaveBeenCalledTimes(2))
+    expect(document.activeElement).toBe(screen.getByRole('main'))
+    expect(mocks.center).toHaveBeenCalledOnce()
+  })
+
+  it('does not restore native focus if the window is no longer active', async () => {
+    mocks.isFocused.mockResolvedValue(false)
+    await importProject()
+    await waitFor(() => expect(mocks.isFocused).toHaveBeenCalledOnce())
+    expect(mocks.setWebviewFocus).not.toHaveBeenCalled()
+  })
+
+  it('does not restore native focus over a dialog opened during resizing', async () => {
+    let finishCenter!: () => void
+    mocks.center.mockReturnValueOnce(new Promise<void>((resolve) => { finishCenter = resolve }))
+    await importProject()
+    await waitFor(() => expect(mocks.center).toHaveBeenCalledOnce())
+    chooseMenuAction('project-information')
+    const title = screen.getByLabelText('Title')
+    expect(document.activeElement).toBe(title)
+    await act(async () => { finishCenter(); await Promise.resolve() })
+    await waitFor(() => expect(mocks.setWebviewFocus).not.toHaveBeenCalled())
+    expect(document.activeElement).toBe(title)
+  })
+
+  it('reports a failure to restore editor focus', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    mocks.setWebviewFocus.mockRejectedValueOnce(new Error('focus unavailable'))
+    await importProject()
+    expect((await screen.findByRole('alert')).textContent).toContain('Could not restore editor keyboard focus')
+    expect(log).toHaveBeenCalled()
+    log.mockRestore()
+  })
+
+  it('reports native window resizing failures', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    mocks.setResizable.mockRejectedValueOnce(new Error('window unavailable'))
+    await importProject()
+    expect((await screen.findByRole('alert')).textContent).toContain('Could not update the window size')
+    expect(log).toHaveBeenCalled()
+    log.mockRestore()
+  })
+
+  it('reports a failure to center the editor window', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    mocks.center.mockRejectedValueOnce(new Error('centering unavailable'))
+    await importProject()
+    expect((await screen.findByRole('alert')).textContent).toContain('window size or position')
+    log.mockRestore()
   })
 
   it('prevents overlapping file dialogs', async () => {

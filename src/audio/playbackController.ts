@@ -1,6 +1,7 @@
 import { isValidTick } from '../domain/musicalTiming'
 import type { NESChannelConfiguration, NormalizedScore } from '../domain/types'
 import { compileAudioEvents } from './compileEvents'
+import type { ChannelAudibility } from './jsnesApu'
 import { AudioGenerationError, PcmGenerator } from './pcmGenerator'
 import type { PcmBlockSource } from './pcmGenerator'
 import { AudioSchedulerError, WebAudioScheduler } from './webAudioScheduler'
@@ -13,6 +14,7 @@ export interface PlaybackSnapshot {
   score: NormalizedScore
   tempo: number
   channels: NESChannelConfiguration
+  audibility?: ChannelAudibility
 }
 
 export type PlaybackState = 'stopped' | 'starting' | 'playing' | 'stopping'
@@ -109,6 +111,12 @@ export class PlaybackController {
   #playbackStartTime: number | null = null
   #durationTicks = 0
   #tempo = 120
+  #audibility: ChannelAudibility = {
+    pulse1: true,
+    pulse2: true,
+    triangle: true,
+    noise: true,
+  }
   #lastPositionTick: number | null = null
   #animationFrame: number | null = null
   #disposed = false
@@ -152,6 +160,9 @@ export class PlaybackController {
         )
       }
       this.#snapshot = stableSnapshot
+      if (stableSnapshot.audibility) {
+        this.#audibility = { ...stableSnapshot.audibility }
+      }
       const compilation = this.#compileAt(stableSnapshot, startTick)
       if (startTick === stableSnapshot.score.timing.durationTicks) {
         this.#finishWithoutPlayback(generation, {
@@ -229,6 +240,24 @@ export class PlaybackController {
       return true
     }
 
+    return this.#replaceStreamAt(destinationTick)
+  }
+
+  setChannelAudibility(audibility: ChannelAudibility): boolean {
+    if (this.#disposed || this.#state === 'stopping') return false
+    const changed = this.#audibility.pulse1 !== audibility.pulse1 ||
+      this.#audibility.pulse2 !== audibility.pulse2 ||
+      this.#audibility.triangle !== audibility.triangle ||
+      this.#audibility.noise !== audibility.noise
+    if (!changed) return true
+    this.#audibility = { ...audibility }
+    if (this.#state === 'stopped' || this.#state === 'starting') return true
+
+    const tick = this.#currentTick()
+    return tick === null ? false : this.#replaceStreamAt(tick)
+  }
+
+  #replaceStreamAt(destinationTick: number): boolean {
     const snapshot = this.#snapshot
     const context = this.#context
     if (!snapshot || !context) {
@@ -271,6 +300,55 @@ export class PlaybackController {
       }
       return false
     }
+  }
+
+  #currentTick(): number | null {
+    const generation = this.#generation
+    const scheduler = this.#scheduler
+    const context = this.#context
+    if (scheduler?.state === 'completed') {
+      this.#complete(generation)
+      return null
+    }
+    if (scheduler?.state === 'failed') {
+      this.#fail(generation, new PlaybackError(
+        'AUDIO_SCHEDULER_FAILED',
+        scheduler.error?.message ?? 'Audio playback scheduling failed.',
+        scheduler.error,
+      ))
+      return null
+    }
+    if (!context || this.#originTick === null || this.#playbackStartTime === null) {
+      this.#fail(generation, new PlaybackError(
+        'INVALID_COMPOSITION',
+        'The active playback position is unavailable.',
+      ))
+      return null
+    }
+    if (context.state === 'closed') {
+      this.#fail(generation, new PlaybackError(
+        'AUDIO_CONTEXT_CLOSED',
+        'The audio context closed during playback.',
+      ))
+      return null
+    }
+    if (context.state !== 'running') {
+      this.#fail(generation, new PlaybackError(
+        'AUDIO_CONTEXT_SUSPENDED',
+        'The audio context suspended during playback.',
+      ))
+      return null
+    }
+    if (!Number.isFinite(context.currentTime)) {
+      this.#fail(generation, new PlaybackError(
+        'AUDIO_CLOCK_INVALID',
+        'The audio playback clock is not available.',
+      ))
+      return null
+    }
+    const elapsedSeconds = Math.max(0, context.currentTime - this.#playbackStartTime)
+    const elapsedTicks = Math.floor(elapsedSeconds * this.#tempo * 96 / 60)
+    return Math.min(this.#durationTicks, this.#originTick + elapsedTicks)
   }
 
   stop(options: { restorePosition?: boolean } = {}): void {
@@ -508,6 +586,7 @@ export class PlaybackController {
         snapshot.channels,
         context.sampleRate,
       )
+      this.#generator.setChannelAudibility(this.#audibility)
     } catch (cause) {
       throw new PlaybackError(
         'PCM_GENERATION_FAILED',

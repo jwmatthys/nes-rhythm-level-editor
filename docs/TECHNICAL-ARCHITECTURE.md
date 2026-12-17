@@ -393,12 +393,12 @@ Project state includes:
 - Metadata.
 - Selected tempo.
 - Editor view state.
-- Preview-only mute and solo settings.
+- Preview settings, with Mute/Solo state transient.
 
 Undo history is maintained separately from serialized project content.
 The playhead is transient: historical `view.playheadTick` values are accepted
-for compatibility but ignored on restore and written as zero. Preview
-mute/solo project fields remain unchanged until their later migration.
+for compatibility but ignored on restore and written as zero. Historical
+Mute/Solo fields are ignored on restore and written off on save.
 
 ---
 
@@ -842,8 +842,9 @@ The UI must not depend directly on JSNES internals.
 
 Phase 7C provides Play/Stop over the Phase 7B compilation, PCM generation,
 JSNES adapter, and Web Audio scheduling layers. Phase 7D extends the same
-controller with active ruler seeking. Pause, master volume, and Mute/Solo
-playback integration remain deferred.
+controller with active ruler seeking. Phase 7E adds transient Mute/Solo
+controls through the existing pre-mixer gate. Pause and master volume remain
+deferred.
 
 ### 12.3 APU emulation
 
@@ -963,8 +964,22 @@ Mute and Solo affect preview playback only.
 
 They must not alter exported music.
 
-The APU adapter supports pre-mixer per-channel gating, but Phase 7B does not
-connect the editor's Mute/Solo controls or persisted settings to playback.
+Mute and Solo are mutually exclusive on each track. The editor resolves
+channel audibility deterministically: if any track is
+soloed, only soloed tracks are eligible, and explicit Mute always wins.
+Effective audibility is applied through the APU adapter before nonlinear
+mixing. While playing, a changed audible-channel set replaces the current
+stream at the AudioContext-derived tick, preserving the original Play start
+for Stop and completion. A new stream gets the existing 20 ms fade-in.
+
+Stream replacement reconstructs every channel from the selected tick. Active
+notes on unaffected sustained channels therefore receive a fresh attack too;
+the implementation does not serialize APU state.
+
+Mute/Solo flags are transient. Project containers retain their existing fields
+for compatibility, but saves write both flags off and restores ignore
+historical values. These changes do not affect dirty fingerprints, revisions,
+recovery snapshots, or exports.
 
 ### 12.10 Session ownership
 
@@ -1085,8 +1100,8 @@ or Cancel when the session is dirty. A cancelled or failed save leaves the
 current session active. Project operations are serialized, and the active
 revision is checked again after asynchronous confirmation or saving. Open
 reloads its candidate after a protective save to avoid restoring stale data
-when the selected file is the current project. On macOS, the application Quit
-menu item routes through the same window-close protection.
+when the selected file is the current project. File > Quit and, on macOS, the
+application Quit menu item route through the same window-close protection.
 
 ### 13.3 Atomic saving
 
@@ -1758,16 +1773,15 @@ Implementation should proceed through independently verifiable phases.
 - Recent Projects and Project Information.
 - External project-file change detection is deferred beyond the initial release.
 
-### Phase 7: NES audio preview — Phase 7C complete
+### Phase 7: NES audio preview — Phase 7E implemented
 
 - Phase 7A prototype: complete; see `experiments/jsnes-apu/`.
 - Phase 7B production audio compilation and scheduling: complete.
 - Phase 7C basic Play/Stop transport and UI integration: complete.
 
-Phase 7D active seeking is implemented. Phase 7E and later work remains
-deferred, including Pause/Resume, Mute/Solo integration and persistence
-migration, master volume, full editing locks, and cross-platform desktop audio
-acceptance.
+Phase 7D active seeking and Phase 7E live Mute/Solo integration are implemented.
+Pause/Resume, master volume, full editing locks, and cross-platform desktop
+audio acceptance remain deferred.
 
 ### Phase 8: JSON export
 

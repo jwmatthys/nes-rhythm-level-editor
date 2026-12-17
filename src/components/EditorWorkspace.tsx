@@ -1,9 +1,10 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { isTauri } from '@tauri-apps/api/core'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { ProjectileLane } from './ProjectileLane'
 import { tickToMeasureBeat } from '../domain/musicalTiming'
 import { PlaybackController } from '../audio/playbackController'
+import { resolveChannelAudibility } from '../audio/resolveChannelAudibility'
 import type {
   PlaybackControllerOptions,
   PlaybackNotice,
@@ -286,12 +287,15 @@ function TrackLane({
   )
 }
 
+type PreviewToggleAction = Extract<EditorSessionAction, { type: 'toggle-mute' | 'toggle-solo' }>
+
 function TrackControls({
   channel,
   label,
   color,
   session,
   dispatch,
+  onPreviewToggle,
   parts,
 }: {
   channel?: ChannelId
@@ -299,6 +303,7 @@ function TrackControls({
   color?: string
   session: ReturnType<typeof createInitialEditorSession>
   dispatch: React.Dispatch<EditorSessionAction>
+  onPreviewToggle: (action: PreviewToggleAction) => void
   parts: readonly ImportedPart[]
 }) {
   if (!channel) {
@@ -338,8 +343,8 @@ function TrackControls({
             className={session.previewTracks[channel].muted ? 'toggle active' : 'toggle'}
             aria-pressed={session.previewTracks[channel].muted}
             aria-label={`Mute ${label}`}
-            title="Preview mute (audio preview is not implemented)"
-            onClick={() => dispatch({ type: 'toggle-mute', channel })}
+            title="Mute this channel in audio preview"
+            onClick={() => onPreviewToggle({ type: 'toggle-mute', channel })}
           >
             M
           </button>
@@ -348,8 +353,8 @@ function TrackControls({
             className={session.previewTracks[channel].solo ? 'toggle solo-toggle active' : 'toggle solo-toggle'}
             aria-pressed={session.previewTracks[channel].solo}
             aria-label={`Solo ${label}`}
-            title="Preview solo (audio preview is not implemented)"
-            onClick={() => dispatch({ type: 'toggle-solo', channel })}
+            title="Solo this channel in audio preview"
+            onClick={() => onPreviewToggle({ type: 'toggle-solo', channel })}
           >
             S
           </button>
@@ -498,6 +503,7 @@ export function EditorWorkspace({
   }, [session.view, viewportWidth, score.timing.durationTicks])
   const timelineRef = useRef<HTMLDivElement>(null)
   const scrollbarRef = useRef<HTMLDivElement>(null)
+  const workspaceRef = useRef<HTMLElement>(null)
   const initialFitDone = useRef(session.restoredView)
   const measureBoundaries = useMemo(
     () => buildTimelineGrid({
@@ -515,6 +521,10 @@ export function EditorWorkspace({
     score.timing.durationTicks || 384,
     firstFourMeasureTicks || 384,
   ))
+
+  useLayoutEffect(() => {
+    workspaceRef.current?.focus()
+  }, [])
 
   useEffect(() => {
     const transport = new PlaybackController({
@@ -608,16 +618,23 @@ export function EditorWorkspace({
     if (Math.abs(scrollbar.scrollLeft - position) > 0.5) scrollbar.scrollLeft = position
   }, [maxScroll, viewport.scrollX, scrollbarContentWidth])
 
-  function setPlayhead(tick: number) {
+  const setPlayhead = useCallback((tick: number) => {
     const transport = playbackController.current
     if (transport?.state === 'playing' || transport?.state === 'starting') {
       transport.seek(tick)
     } else if (transport?.state === 'stopped') {
       dispatch({ type: 'set-playhead', tick })
     }
+  }, [dispatch])
+
+  function togglePreview(action: PreviewToggleAction) {
+    dispatch(action)
+    playbackController.current?.setChannelAudibility(
+      resolveChannelAudibility(controller.getSnapshot().session.previewTracks),
+    )
   }
 
-  function play() {
+  const play = useCallback(() => {
     const current = controller.getSnapshot().session
     if (!playbackController.current) return
     if (playbackNoticeHandler.current) playbackNoticeHandler.current(null)
@@ -626,8 +643,37 @@ export function EditorWorkspace({
       score: current.score,
       tempo: current.tempo,
       channels: current.channels,
+      audibility: resolveChannelAudibility(current.previewTracks),
     }, current.playheadTick)
-  }
+  }, [controller])
+
+  useEffect(() => {
+    function handlePlaybackShortcut(event: KeyboardEvent) {
+      const rewind = event.key.toLowerCase() === 'w'
+      if (event.defaultPrevented || (event.key !== ' ' && !rewind) || event.altKey || event.ctrlKey ||
+        event.metaKey || event.shiftKey || informationOpen ||
+        document.querySelector('[role="dialog"], dialog[open]')) return
+      const target = event.target
+      if (target instanceof Element && target.closest(
+        'input, textarea, select, [contenteditable]:not([contenteditable="false"]), ' +
+        '[role="textbox"], [role="combobox"], [role="spinbutton"]',
+      )) return
+      if (!rewind && target instanceof Element && target.closest(
+        'button, a[href], ' +
+        '[role="button"], [role="slider"], [role="menuitem"]',
+      )) return
+      const transport = playbackController.current
+      if (!transport) return
+      event.preventDefault()
+      if (event.repeat) return
+      if (rewind) setPlayhead(0)
+      else if (transport.state === 'stopped') play()
+      else if (transport.state === 'starting' || transport.state === 'playing') transport.stop()
+    }
+
+    window.addEventListener('keydown', handlePlaybackShortcut)
+    return () => window.removeEventListener('keydown', handlePlaybackShortcut)
+  }, [informationOpen, play, setPlayhead])
 
   function zoomTo(requestedScale: number, anchorX: number) {
     updateViewport((current) => zoomAroundAnchor(current, requestedScale, anchorX))
@@ -669,7 +715,7 @@ export function EditorWorkspace({
   }
 
   return (
-    <main className="editor-shell" inert={informationOpen} onKeyDown={(event) => {
+    <main ref={workspaceRef} tabIndex={-1} className="editor-shell" inert={informationOpen} onKeyDown={(event) => {
       const target = event.target
       if (target instanceof HTMLElement && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))) return
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'z') {
@@ -713,6 +759,15 @@ export function EditorWorkspace({
         <div className="toolbar-playback" aria-label="Playback controls">
           <button
             type="button"
+            className="playback-rewind"
+            aria-label="Rewind to beginning"
+            title="Rewind to beginning (W)"
+            onClick={() => setPlayhead(0)}
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M 4 4 H 6 V 20 H 4 Z M 20 4 L 8 12 L 20 20 Z" /></svg>
+          </button>
+          <button
+            type="button"
             className="playback-play"
             aria-label="Play"
             aria-busy={playbackState === 'starting'}
@@ -749,7 +804,13 @@ export function EditorWorkspace({
           <div className="controls-ruler-spacer" style={{ height: RULER_HEIGHT }}>
             Track controls
           </div>
-          <TrackControls label="Projectiles" session={session} dispatch={dispatch} parts={score.parts} />
+          <TrackControls
+            label="Projectiles"
+            session={session}
+            dispatch={dispatch}
+            onPreviewToggle={togglePreview}
+            parts={score.parts}
+          />
           {TRACKS.map((track) => (
             <TrackControls
               key={track.id}
@@ -758,6 +819,7 @@ export function EditorWorkspace({
               color={track.color}
               session={session}
               dispatch={dispatch}
+              onPreviewToggle={togglePreview}
               parts={score.parts}
             />
           ))}

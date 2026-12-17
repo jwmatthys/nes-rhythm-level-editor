@@ -69,7 +69,7 @@ describe('editor session', () => {
     expect(soloed.previewTracks.noise.solo).toBe(true)
   })
 
-  it('switches between mute and solo on the same track without changing other tracks', () => {
+  it('switches between Mute and Solo on the same track without changing other tracks', () => {
     const initial = createInitialEditorSession(score)
     const otherSolo = editorSessionReducer(initial, { type: 'toggle-solo', channel: 'noise' })
     const muted = editorSessionReducer(otherSolo, { type: 'toggle-mute', channel: 'pulse1' })
@@ -81,8 +81,8 @@ describe('editor session', () => {
     const unmuted = editorSessionReducer(mutedAgain, { type: 'toggle-mute', channel: 'pulse1' })
     expect(unmuted.previewTracks.pulse1).toMatchObject({ muted: false, solo: false })
     const soloOn = editorSessionReducer(unmuted, { type: 'toggle-solo', channel: 'pulse1' })
-    const soloOff = editorSessionReducer(soloOn, { type: 'toggle-solo', channel: 'pulse1' })
-    expect(soloOff.previewTracks.pulse1).toMatchObject({ muted: false, solo: false })
+    const unsoloed = editorSessionReducer(soloOn, { type: 'toggle-solo', channel: 'pulse1' })
+    expect(unsoloed.previewTracks.pulse1).toMatchObject({ muted: false, solo: false })
   })
 
   it('checks noise pitch compatibility', () => {

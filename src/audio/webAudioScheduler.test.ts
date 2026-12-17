@@ -53,6 +53,8 @@ class FakePcmSource implements PcmBlockSource {
     this.resetCount += 1
   }
 
+  setChannelAudibility(): void {}
+
   dispose(): void {
     this.disposeCount += 1
   }

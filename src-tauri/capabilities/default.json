@@ -22,6 +22,14 @@
     "dialog:allow-message",
     "core:window:allow-destroy",
     "core:window:allow-set-title",
+    "core:window:allow-set-size",
+    "core:window:allow-center",
+    "core:window:allow-set-resizable",
+    "core:window:allow-is-maximized",
+    "core:window:allow-unmaximize",
+    "core:window:allow-is-fullscreen",
+    "core:window:allow-set-fullscreen",
+    "core:webview:allow-set-webview-focus",
     "clipboard-manager:allow-read-text",
     "clipboard-manager:allow-write-text"
   ]

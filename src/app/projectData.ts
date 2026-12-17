@@ -131,7 +131,7 @@ export function isProjectData(value: unknown): value is EditorProjectData {
     typeof value.view.zoom !== 'number' || !Number.isFinite(value.view.zoom) || value.view.zoom <= 0) return false
   for (const track of Object.values(value.previewTracks)) {
     if (!record(track) || !keys(track, ['muted', 'solo', 'volume']) ||
-      typeof track.muted !== 'boolean' || typeof track.solo !== 'boolean' || (track.muted && track.solo) ||
+      typeof track.muted !== 'boolean' || typeof track.solo !== 'boolean' ||
       typeof track.volume !== 'number' || !Number.isFinite(track.volume) || track.volume < 0 || track.volume > 1) return false
   }
   return true

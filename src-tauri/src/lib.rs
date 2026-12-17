@@ -106,9 +106,7 @@ pub fn run() {
         &MenuItem::with_id(app, "project-information", "Project Information...", true, None::<&str>)?,
         &PredefinedMenuItem::separator(app)?,
         &MenuItem::with_id(app, "project-welcome", "Welcome Screen", true, None::<&str>)?,
-        &PredefinedMenuItem::close_window(app, None)?,
-        #[cfg(not(target_os = "macos"))]
-        &MenuItem::with_id(app, "protected-quit", "Quit", true, None::<&str>)?,
+        &MenuItem::with_id(app, "protected-quit", "Quit", true, Some("CmdOrCtrl+Q"))?,
       ])?;
       menu.insert(&file_menu, if cfg!(target_os = "macos") { 1 } else { 0 })?;
       app.set_menu(menu)?;

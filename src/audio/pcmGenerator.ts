@@ -1,7 +1,7 @@
 import { compileApuRegisterBatches } from './registerEvents'
 import type { ApuRegisterBatch } from './registerEvents'
 import { JsnesApuAdapter } from './jsnesApu'
-import type { ApuAdapter, StereoPcm } from './jsnesApu'
+import type { ApuAdapter, ChannelAudibility, StereoPcm } from './jsnesApu'
 import type { NESChannelConfiguration } from '../domain/types'
 import type {
   AudioCompilation,
@@ -19,6 +19,7 @@ export type ApuAdapterFactory = (sampleRate: number) => ApuAdapter
 export interface PcmBlockSource {
   readonly sampleRate: number
   generateBlock(frameCount?: number): GeneratedPcmBlock | null
+  setChannelAudibility(audibility: ChannelAudibility): void
   reset(): void
   dispose(): void
 }
@@ -84,6 +85,10 @@ export class PcmGenerator {
       throw new Error('PCM generator has been disposed')
     }
     return this.#apu
+  }
+
+  setChannelAudibility(audibility: ChannelAudibility): void {
+    this.#activeApu().setChannelAudibility(audibility)
   }
 
   #applyBatch(batch: ApuRegisterBatch): void {

@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { useState } from 'react'
 import previewScore from '../app/fixtures/preview-score.json'
 import type { NormalizedScore } from '../domain/types'
 import { EditorWorkspace } from './EditorWorkspace'
@@ -68,6 +69,11 @@ class TestAudioContext implements PlaybackAudioContext {
   state: AudioContextState = 'suspended'
   readonly destination = {} as AudioNode
   readonly sources: TestAudioSource[] = []
+  readonly gains: { gain: {
+    setValueAtTime: ReturnType<typeof vi.fn>
+    linearRampToValueAtTime: ReturnType<typeof vi.fn>
+    cancelScheduledValues: ReturnType<typeof vi.fn>
+  }; connect: ReturnType<typeof vi.fn>; disconnect: ReturnType<typeof vi.fn> }[] = []
   closeCount = 0
   resumeGate: Promise<void> = Promise.resolve()
   #listeners = new Set<EventListener>()
@@ -96,14 +102,17 @@ class TestAudioContext implements PlaybackAudioContext {
   }
 
   createGain(): GainNode {
-    return {
+    const gain = {
       gain: {
-        setValueAtTime() {},
-        linearRampToValueAtTime() {},
+        setValueAtTime: vi.fn(),
+        linearRampToValueAtTime: vi.fn(),
+        cancelScheduledValues: vi.fn(),
       },
-      connect: () => this.destination,
-      disconnect() {},
-    } as unknown as GainNode
+      connect: vi.fn(() => this.destination),
+      disconnect: vi.fn(),
+    }
+    this.gains.push(gain)
+    return gain as unknown as GainNode
   }
 
   addEventListener(_type: 'statechange', listener: EventListener): void {
@@ -200,6 +209,29 @@ function playbackFixtures() {
 }
 
 describe('EditorWorkspace', () => {
+  it('updates live master gain without replacing playback or changing project revision', async () => {
+    const score = previewScore as NormalizedScore
+    const project = new ProjectSession(createInitialEditorSession(score))
+    const { context, options, sources } = playbackFixtures()
+    function Workspace() {
+      const [volume, setVolume] = useState(100)
+      return <EditorWorkspace score={score} projectSession={project} playbackOptions={options}
+        masterVolume={volume} onMasterVolumeChange={setVolume} />
+    }
+    render(<Workspace />)
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Play' })); await Promise.resolve() })
+    const revision = project.getSnapshot().revision
+    const sourceCount = context.sources.length
+    fireEvent.click(screen.getByRole('button', { name: 'Master Volume' }))
+    fireEvent.change(screen.getByRole('slider', { name: 'Master volume level' }), { target: { value: '35' } })
+    expect(context.gains[0].gain.linearRampToValueAtTime).toHaveBeenLastCalledWith(0.35, 0.02)
+    expect(context.sources).toHaveLength(sourceCount)
+    expect(sources).toHaveLength(1)
+    expect(project.getSnapshot().revision).toBe(revision)
+    expect((screen.getByRole('slider', { name: 'Master volume level' }) as HTMLInputElement).value).toBe('35')
+    fireEvent.click(screen.getByRole('button', { name: 'Stop' }))
+  })
+
   it('restores persisted view settings and updates the active session while navigating', async () => {
     const score = previewScore as NormalizedScore
     const original = new ProjectSession(createInitialEditorSession(score, {
@@ -393,7 +425,7 @@ describe('EditorWorkspace', () => {
     const rewind = controls.getByRole('button', { name: 'Rewind to beginning' }) as HTMLButtonElement
     const play = controls.getByRole('button', { name: 'Play' }) as HTMLButtonElement
     const stop = controls.getByRole('button', { name: 'Stop' }) as HTMLButtonElement
-    expect(controls.getAllByRole('button')).toEqual([rewind, play, stop])
+    expect(controls.getAllByRole('button')).toEqual([rewind, play, stop, controls.getByRole('button', { name: 'Master Volume' })])
     expect(rewind.disabled).toBe(false)
     expect(play.disabled).toBe(false)
     expect(stop.disabled).toBe(true)

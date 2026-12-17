@@ -19,6 +19,7 @@ import { ProjectInformation } from './components/ProjectInformation'
 import { importMusicXmlWithSource, type ImporterDiagnostic } from './importer/musicXmlImporter'
 import type { NormalizedScore } from './domain/types'
 import { APPLICATION_DESCRIPTION, APPLICATION_NAME } from './app/application'
+import { MasterVolumePreference } from './app/masterVolumePreference'
 import './App.css'
 
 const PROJECT_FILTER = [{ name: 'NES Music Level Editor Project', extensions: ['pwnme'] }]
@@ -47,6 +48,25 @@ function formatDiagnostic(diagnostic: ImporterDiagnostic): string {
 }
 
 function App() {
+  const [initialPreference] = useState(() => {
+    let failed = false
+    const preference = new MasterVolumePreference(() => window.localStorage, (cause) => {
+      console.error('Master volume preference failed:', cause)
+      failed = true
+    })
+    return { volume: preference.load(), failed }
+  })
+  const [preferenceWarning, setPreferenceWarning] = useState<string | null>(
+    initialPreference.failed ? 'Master volume could not be saved or loaded. Playback is unaffected.' : null,
+  )
+  const [volumePreference] = useState(() => new MasterVolumePreference(
+    () => window.localStorage,
+    (cause) => {
+      console.error('Master volume preference failed:', cause)
+      setPreferenceWarning('Master volume could not be saved or loaded. Playback is unaffected.')
+    },
+  ))
+  const [masterVolume, setMasterVolume] = useState(initialPreference.volume)
   const [session, setSession] = useState<ProjectSession | null>(null)
   const sessionRef = useRef<ProjectSession | null>(null)
   const [sessionVersion, setSessionVersion] = useState(0)
@@ -73,6 +93,20 @@ function App() {
   const desktop = isTauri()
   const browserFixtureEnabled = import.meta.env.DEV && !desktop
   const startupBlocked = desktop && (recoveryItems === null || recoveryItems.length > 0)
+
+  useEffect(() => {
+    const flush = () => volumePreference.flush()
+    window.addEventListener('pagehide', flush)
+    return () => {
+      window.removeEventListener('pagehide', flush)
+      flush()
+    }
+  }, [volumePreference])
+
+  function changeMasterVolume(value: number) {
+    setMasterVolume(value)
+    volumePreference.set(value)
+  }
 
   function recoveryError(cause: unknown) {
     console.error('Recovery operation failed:', cause)
@@ -412,6 +446,7 @@ function App() {
   }
 
   function requestClose() {
+    volumePreference.flush()
     if (startupBlocked) {
       void getCurrentWindow().destroy().catch((cause) => setError(projectErrorMessage(cause, 'close')))
       return
@@ -591,6 +626,10 @@ function App() {
         <span>{recentWarning}</span>
         <button type="button" onClick={() => setRecentWarning(null)}>Dismiss</button>
       </aside>}
+      {preferenceWarning && <aside className="recovery-warning" role="status">
+        <span>{preferenceWarning}</span>
+        <button type="button" onClick={() => setPreferenceWarning(null)}>Dismiss</button>
+      </aside>}
     </>
   )
 
@@ -633,6 +672,8 @@ function App() {
           informationDisabled={busy}
           onProjectInformation={() => setInformationOpen(true)}
           onPlaybackNotice={setPlaybackNotice}
+          masterVolume={masterVolume}
+          onMasterVolumeChange={changeMasterVolume}
         />
         {informationOpen && <ProjectInformation project={session} onClose={() => setInformationOpen(false)} />}
         {warning}

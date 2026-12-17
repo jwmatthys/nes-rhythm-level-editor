@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, use
 import { isTauri } from '@tauri-apps/api/core'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { ProjectileLane } from './ProjectileLane'
+import { MasterVolumeControl } from './MasterVolumeControl'
 import { tickToMeasureBeat } from '../domain/musicalTiming'
 import { PlaybackController } from '../audio/playbackController'
 import { resolveChannelAudibility } from '../audio/resolveChannelAudibility'
@@ -67,6 +68,8 @@ interface EditorWorkspaceProps {
   informationDisabled?: boolean
   onProjectInformation?: () => void
   onPlaybackNotice?: (notice: PlaybackNotice | null) => void
+  masterVolume?: number
+  onMasterVolumeChange?: (value: number) => void
   playbackOptions?: Pick<
     PlaybackControllerOptions,
     'audioContextFactory' | 'generatorFactory' | 'animationFrames' | 'schedulerOptions'
@@ -477,6 +480,8 @@ export function EditorWorkspace({
   informationDisabled = false,
   onProjectInformation,
   onPlaybackNotice,
+  masterVolume = 100,
+  onMasterVolumeChange,
   playbackOptions,
 }: EditorWorkspaceProps) {
   const [controller] = useState(() => projectSession ?? new ProjectSession(createInitialEditorSession(initialScore)))
@@ -489,6 +494,8 @@ export function EditorWorkspace({
   const playbackController = useRef<PlaybackController | null>(null)
   const playbackNoticeHandler = useRef(onPlaybackNotice)
   const playbackOptionsValue = useRef(playbackOptions)
+  const masterVolumeValue = useRef(masterVolume)
+  masterVolumeValue.current = masterVolume
   playbackNoticeHandler.current = onPlaybackNotice
   const projectGeneration = useRef(generation)
   const [viewportWidth, setViewportWidth] = useState(0)
@@ -536,6 +543,7 @@ export function EditorWorkspace({
         else setLocalPlaybackNotice(notice)
       },
     })
+    transport.setMasterVolume(masterVolumeValue.current)
     playbackController.current = transport
     const teardown = () => transport.dispose()
     window.addEventListener('pagehide', teardown)
@@ -547,6 +555,10 @@ export function EditorWorkspace({
       if (playbackController.current === transport) playbackController.current = null
     }
   }, [controller])
+
+  useEffect(() => {
+    playbackController.current?.setMasterVolume(masterVolume)
+  }, [masterVolume])
 
   useEffect(() => {
     if (projectGeneration.current === generation) return
@@ -787,6 +799,10 @@ export function EditorWorkspace({
           >
             <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="5" width="14" height="14" /></svg>
           </button>
+          <MasterVolumeControl value={masterVolume} onChange={(value) => {
+            playbackController.current?.setMasterVolume(value)
+            onMasterVolumeChange?.(value)
+          }} />
         </div>
       </header>
       {localPlaybackNotice && (

@@ -843,8 +843,8 @@ The UI must not depend directly on JSNES internals.
 Phase 7C provides Play/Stop over the Phase 7B compilation, PCM generation,
 JSNES adapter, and Web Audio scheduling layers. Phase 7D extends the same
 controller with active ruler seeking. Phase 7E adds transient Mute/Solo
-controls through the existing pre-mixer gate. Pause and master volume remain
-deferred.
+controls through the existing pre-mixer gate. Phase 7F adds post-mixer master
+volume. Pause remains deferred.
 
 ### 12.3 APU emulation
 
@@ -889,7 +889,8 @@ maximum. Buffer start times derive from cumulative sample counts, not rounded
 frame durations. A stream-level `GainNode` applies a single 20 ms linear fade
 from silence at its scheduled origin; it is shared across every buffer in that
 stream, so the fade is not repeated at buffer boundaries. Each seek creates a
-fresh stream and ramp without shifting the audio-clock origin. Sample-rate
+fresh stream and ramp without shifting the audio-clock origin. A separate
+master gain follows this fade and survives stream replacement. Sample-rate
 mismatch, queue overflow, context suspension or closure, and missed scheduling
 deadlines are reported as explicit errors.
 
@@ -952,11 +953,19 @@ Stop returns to that position.
 
 ### 12.8 Master volume
 
-Apply master volume after APU mixing.
+The playback controller owns one master `GainNode` per active AudioContext.
+Stream fade nodes connect to it after PCM generation; seeking and Mute/Solo
+replacement do not recreate or change it. Volume is an integer percentage
+mapped linearly to gain (`value / 100`). Live changes cancel prior automation
+and ramp from the current interpolated level over 20 ms, independently of
+the 20 ms stream-start fade. A zero gain does not stop scheduling or timing.
+The gain is disconnected with the playback context.
 
-Master volume is preview-only.
-
-Master-volume control is not exposed by the Phase 7B engine.
+Master volume is application-wide and preview-only, not an instrument or
+project field. React passes the current preference to each new controller.
+The vertical control maps captured pointer positions on its popover to
+percentages; an accessible range input retains native keyboard operation.
+The visual track and thumb remain within the popover.
 
 ### 12.9 Mute and Solo
 
@@ -1418,6 +1427,13 @@ Store preferences using Tauri-compatible application data storage.
 
 Do not mix global preferences with exported level data.
 
+Master volume is stored as a single validated integer in the WebView's
+persistent local storage. Loading is synchronous before the editor can accept
+input, so there is no late load to overwrite a newer value. Writes are
+debounced, synchronous, and flushed on page hide or application close; errors
+are reported without interrupting playback. Missing or invalid values default
+to 100%.
+
 Recent project paths are stored separately from recovery in an application-data
 `recent-projects.json` registry, with a version and an ordered array of paths.
 The native service canonicalizes successfully accessed paths, deduplicates them,
@@ -1773,14 +1789,14 @@ Implementation should proceed through independently verifiable phases.
 - Recent Projects and Project Information.
 - External project-file change detection is deferred beyond the initial release.
 
-### Phase 7: NES audio preview — Phase 7E implemented
+### Phase 7: NES audio preview — Phase 7F implemented
 
 - Phase 7A prototype: complete; see `experiments/jsnes-apu/`.
 - Phase 7B production audio compilation and scheduling: complete.
 - Phase 7C basic Play/Stop transport and UI integration: complete.
 
-Phase 7D active seeking and Phase 7E live Mute/Solo integration are implemented.
-Pause/Resume, master volume, full editing locks, and cross-platform desktop
+Phase 7D active seeking, Phase 7E live Mute/Solo, and Phase 7F master volume are implemented.
+Pause/Resume, full editing locks, and cross-platform desktop
 audio acceptance remain deferred.
 
 ### Phase 8: JSON export

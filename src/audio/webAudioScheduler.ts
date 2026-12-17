@@ -32,6 +32,7 @@ export interface SchedulerTimers {
 }
 
 export interface WebAudioSchedulerOptions {
+  outputNode?: AudioNode
   queueTargetSeconds?: number
   maximumQueuedSeconds?: number
   initialLeadSeconds?: number
@@ -89,6 +90,7 @@ export class WebAudioScheduler {
   #generator: PcmBlockSource | null
   #timers: SchedulerTimers
   #onError: ((error: AudioSchedulerError) => void) | undefined
+  #outputNode: AudioNode
   #queueTargetSeconds: number
   #maximumQueuedSeconds: number
   #initialLeadSeconds: number
@@ -114,6 +116,7 @@ export class WebAudioScheduler {
     options: WebAudioSchedulerOptions = {},
   ) {
     this.#context = context
+    this.#outputNode = options.outputNode ?? context.destination
     this.#generator = generator
     this.sampleRate = context.sampleRate
     this.#queueTargetSeconds = options.queueTargetSeconds ?? 0.15
@@ -203,7 +206,7 @@ export class WebAudioScheduler {
     try {
       const gainNode = context.createGain()
       this.#gainNode = gainNode
-      gainNode.connect(context.destination)
+      gainNode.connect(this.#outputNode)
       gainNode.gain.setValueAtTime(0, this.#startTime)
       gainNode.gain.linearRampToValueAtTime(
         1,

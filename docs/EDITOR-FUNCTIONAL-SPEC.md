@@ -1123,7 +1123,7 @@ Controls:
 - Stop.
 - Musical position display.
 - Tempo dropdown.
-- Master volume slider.
+- Master volume button with a vertical slider popover.
 - Playable NES Preview button.
 
 Play uses a green triangle icon and Stop uses a red square icon.
@@ -1144,19 +1144,21 @@ Changing tempo:
 
 ### 16.3 Master volume
 
-Range:
+Master volume is an integer from 0–100%, defaulting to 100%, with linear
+amplitude scaling after the emulated NES APU mixer and stream-start fade.
+Changes are smoothed and take effect during playback without restarting it;
+at zero, playback and playhead timing continue silently.
 
-0–100%
+The transport button matches the other transport buttons and shows an
+ascending right-triangle ramp. Hovering transforms it into a same-width
+vertical slider extending downward over the editor, with 100% at the top.
+The popover closes on pointer exit unless dragging or keyboard interaction
+retains focus. Enter or Space opens it; arrows, Home, and End adjust the
+slider; Escape closes it and restores button focus. Its percentage is exposed
+to assistive technology rather than displayed alongside the slider.
 
-Default:
-
-100%
-
-Master volume affects editor audio preview only.
-
-It must not alter NES export.
-
-The master volume is applied after the emulated NES APU mixer.
+The application remembers volume across launches and projects. It is not
+stored in projects, recovery, undo history, or exports.
 
 ### 16.4 Position display
 
@@ -1186,8 +1188,8 @@ restarts unaffected sustained channels because the APU stream is rebuilt.
 Mute/Solo state does not affect project dirty state, recovery, or saved
 settings, and historical values are ignored.
 
-Play/Stop transport does not provide Pause/Resume. Master volume and full
-playback editing locks remain deferred.
+Play/Stop transport does not provide Pause/Resume. Full playback editing
+locks remain deferred.
 
 Space starts playback or stops it and restores the original starting tick.
 Focused controls retain their normal Space behavior; text entry, dialogs, and
@@ -1831,6 +1833,8 @@ Global preferences include:
 Project-specific settings remain in the project file.
 
 Global preferences must not alter exported NES music or gameplay data.
+Master volume is stored independently of projects; invalid or unavailable
+preferences default to 100%, and storage failures do not interrupt playback.
 
 ---
 

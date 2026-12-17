@@ -93,6 +93,7 @@ async function addRecovery(tempo = 180): Promise<string> {
 }
 
 beforeEach(() => {
+  window.localStorage.clear()
   files = new Map()
   recoveryFiles = new Map()
   recentPaths = []
@@ -542,6 +543,50 @@ describe('manual project workflow', () => {
     expect(mocks.setResizable).toHaveBeenNthCalledWith(2, false)
     expect(mocks.center).toHaveBeenCalledOnce()
     expect(mocks.setSize.mock.invocationCallOrder[1]).toBeLessThan(mocks.setResizable.mock.invocationCallOrder[1])
+  })
+
+  it('keeps global volume across project transitions and application restart without modifying the project', async () => {
+    await importProject()
+    await firstSave()
+    const saved = files.get('/first.pwnme')!.slice()
+    const button = screen.getByRole('button', { name: 'Master Volume' })
+    fireEvent.click(button)
+    fireEvent.change(screen.getByRole('slider', { name: 'Master volume level' }), { target: { value: '35' } })
+    expect(screen.getByRole('slider', { name: 'Master volume level' }).getAttribute('aria-valuetext')).toBe('35%')
+    expect(screen.queryByText(/Modified/)).toBeNull()
+    expect(files.get('/first.pwnme')).toEqual(saved)
+    vi.mocked(open).mockResolvedValueOnce('/first.pwnme')
+    chooseFileAction('Open Project')
+    await waitFor(() => expect(open).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Master Volume' })).not.toBe(button))
+    fireEvent.click(screen.getByRole('button', { name: 'Master Volume' }))
+    expect((screen.getByRole('slider', { name: 'Master volume level' }) as HTMLInputElement).value).toBe('35')
+    expect(screen.queryByText(/Modified/)).toBeNull()
+    cleanup()
+    vi.mocked(open).mockResolvedValueOnce('/first.pwnme')
+    render(<App />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Open Project' }))
+    await screen.findByRole('combobox', { name: 'Tempo' })
+    fireEvent.click(screen.getByRole('button', { name: 'Master Volume' }))
+    expect((screen.getByRole('slider', { name: 'Master volume level' }) as HTMLInputElement).value).toBe('35')
+    expect(files.get('/first.pwnme')).toEqual(saved)
+  })
+
+  it('reports preference storage failures without blocking the editor', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const read = vi.spyOn(Storage.prototype, 'getItem').mockImplementationOnce(() => { throw new Error('read failed') })
+    await importProject()
+    expect(screen.getByText('Master volume could not be saved or loaded. Playback is unaffected.')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Master Volume' }))
+    expect((screen.getByRole('slider', { name: 'Master volume level' }) as HTMLInputElement).value).toBe('100')
+    const write = vi.spyOn(Storage.prototype, 'setItem').mockImplementationOnce(() => { throw new Error('write failed') })
+    fireEvent.change(screen.getByRole('slider', { name: 'Master volume level' }), { target: { value: '35' } })
+    fireEvent(window, new Event('pagehide'))
+    expect(log).toHaveBeenCalledTimes(2)
+    expect((screen.getByRole('slider', { name: 'Master volume level' }) as HTMLInputElement).value).toBe('35')
+    read.mockRestore()
+    write.mockRestore()
+    log.mockRestore()
   })
 
   it('serializes window transitions when returning while the editor resize is pending', async () => {

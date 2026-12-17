@@ -179,8 +179,8 @@ Deferred:
 
 ## Phase 6 — Project Persistence
 
-Status: **complete**. Phases 7A through 7E are implemented. Pause/Resume,
-master volume, full playback editing locks, and cross-platform desktop audio
+Status: **complete**. Phases 7A through 7F are implemented. Pause/Resume,
+full playback editing locks, and cross-platform desktop audio
 acceptance remain.
 
 Completed subphases:
@@ -355,8 +355,8 @@ and saved with both flags off.
 
 Status: **implemented**. Automated verification and native builds have passed.
 The user manually confirmed Phase 7C audible output, Play/Stop, mid-note
-startup, completion, and playhead restoration. Phase 7D audible seeking has
-not been manually verified.
+startup, completion, and playhead restoration, and subsequently confirmed
+Phases 7A–7E manually.
 
 Implemented:
 
@@ -389,15 +389,14 @@ Verified locally:
 
 Remaining:
 
-- Phase 7D active seeking and Phase 7E Mute/Solo integration are implemented
-  below. Pause/Resume, master volume, and full playback editing locks remain
-  deferred.
+- Phase 7D active seeking, Phase 7E Mute/Solo, and Phase 7F master volume are
+  implemented below. Pause/Resume and full playback editing locks remain deferred.
 
 ## Phase 7D — Seeking During Playback
 
 Status: **implemented**. Automated verification and the macOS Apple Silicon
-Tauri application/DMG build passed. Audible seeking and cross-platform
-playback acceptance remain unverified.
+Tauri application/DMG build passed. The user subsequently confirmed Phase 7D
+manually; cross-platform playback acceptance remains unverified.
 
 Implemented:
 
@@ -437,11 +436,9 @@ Verified locally:
 
 Remaining:
 
-- Manually verify audible seeking on desktop, including rapid seeks, sustained
-  attacks, rests, and original-start restoration. Cross-platform playback
-  acceptance remains for CI and platform testing.
-- Phase 7E live Mute/Solo integration is implemented below. Pause/Resume,
-  master volume, and full playback editing locks remain deferred.
+- Cross-platform playback acceptance remains for CI and platform testing.
+- Phases 7E and 7F are implemented below. Pause/Resume and full playback
+  editing locks remain deferred.
 
 ## Phase 7E — Live Mute/Solo Integration
 
@@ -477,3 +474,36 @@ Verified locally:
 - `npm run tauri:build` produced the macOS Apple Silicon application and DMG.
 
 The user confirmed live Mute/Solo during playback.
+The user has since confirmed Phases 7A–7E manually.
+
+## Phase 7F — Master Volume
+
+Status: **implemented**; desktop interaction and listening verification remain.
+
+- A persistent application-wide integer volume uses a separate post-fade
+  master gain with 20 ms smoothing. Volume changes do not replace streams,
+  affect timing, or change project data.
+- The transport's ascending-ramp button opens a same-width vertical slider
+  over the button and downward over the editor. Hover, pointer dragging,
+  keyboard operation, and accessible percentage values are supported.
+- The synchronous WebView preference is validated and debounced writes are
+  flushed at page hide and application close. Storage failures are reported.
+- Browser interaction checks and automated tests exercise volume, transport
+  isolation, project transitions, persistence, and input handling.
+
+Verification:
+
+- `npm run typecheck`, `npm run lint`, `npm test` (296 tests),
+  `npm run build`, the JSNES experiment tests (18), and
+  `cargo check --manifest-path src-tauri/Cargo.toml` passed.
+- `npm run tauri:build` produced the macOS Apple Silicon application and DMG.
+  The application launched; desktop interaction was blocked by the
+  computer-use focus guard. No listening verification was performed.
+- Browser checks covered the overlay geometry, hover dismissal, keyboard
+  controls, silent-playback timing, and restoring 35% after a reload.
+  Native persistence and cross-platform desktop behavior remain unverified.
+- After a desktop report of slider overflow and unreliable dragging, the
+  popover was changed to render its own inset track and handle pointer
+  capture separately from the native keyboard-accessible range input.
+  An isolated macOS build passed; native drag verification was blocked by
+  the computer-use window-focus guard.

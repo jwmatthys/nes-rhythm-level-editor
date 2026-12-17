@@ -833,6 +833,8 @@ The playhead is transient editor state. For compatibility, the current
 project container still accepts its historical `view.playheadTick` field,
 ignores its value when opening a project, and writes zero when saving.
 Mute/Solo flags are also transient and historical values are ignored.
+Master volume is a global application preference and is never part of a
+project, recovery snapshot, or either export format.
 
 Recovery snapshots are stored separately from manually saved projects and
 use atomic replacement. Autosave must not overwrite the project file.

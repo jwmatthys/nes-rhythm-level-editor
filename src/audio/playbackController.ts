@@ -68,7 +68,7 @@ export interface PlaybackControllerOptions {
     sampleRate: number,
   ) => PcmBlockSource
   animationFrames?: AnimationFrameDriver
-  schedulerOptions?: Omit<WebAudioSchedulerOptions, 'onError'>
+  schedulerOptions?: Omit<WebAudioSchedulerOptions, 'onError' | 'outputNode'>
   onPosition: (tick: number) => void
   onStateChange: (state: PlaybackState) => void
   onNotice: (notice: PlaybackNotice) => void
@@ -78,6 +78,7 @@ const DEFAULT_ANIMATION_FRAMES: AnimationFrameDriver = {
   request: (callback) => globalThis.requestAnimationFrame(callback),
   cancel: (handle) => globalThis.cancelAnimationFrame(handle),
 }
+const VOLUME_RAMP_SECONDS = 0.02
 
 function createBrowserAudioContext(): PlaybackAudioContext {
   if (typeof globalThis.AudioContext !== 'function') {
@@ -103,6 +104,9 @@ export class PlaybackController {
   #state: PlaybackState = 'stopped'
   #generation = 0
   #context: PlaybackAudioContext | null = null
+  #masterGain: GainNode | null = null
+  #masterVolume = 100
+  #volumeRamp = { start: 1, target: 1, startTime: 0, endTime: 0 }
   #generator: PcmBlockSource | null = null
   #scheduler: WebAudioScheduler | null = null
   #snapshot: PlaybackSnapshot | null = null
@@ -128,6 +132,34 @@ export class PlaybackController {
 
   get state(): PlaybackState {
     return this.#state
+  }
+
+  setMasterVolume(volume: number): void {
+    if (!Number.isInteger(volume) || volume < 0 || volume > 100) {
+      throw new RangeError('Master volume must be an integer from 0 to 100')
+    }
+    if (this.#masterVolume === volume) return
+    this.#masterVolume = volume
+    const context = this.#context
+    const gain = this.#masterGain
+    if (!context || !gain) return
+    const now = context.currentTime
+    const ramp = this.#volumeRamp
+    const progress = ramp.endTime <= ramp.startTime ? 1 :
+      Math.max(0, Math.min(1, (now - ramp.startTime) / (ramp.endTime - ramp.startTime)))
+    const current = ramp.start + (ramp.target - ramp.start) * progress
+    try {
+      gain.gain.cancelScheduledValues(now)
+      gain.gain.setValueAtTime(current, now)
+      gain.gain.linearRampToValueAtTime(volume / 100, now + VOLUME_RAMP_SECONDS)
+      this.#volumeRamp = { start: current, target: volume / 100, startTime: now, endTime: now + VOLUME_RAMP_SECONDS }
+    } catch (cause) {
+      this.#fail(this.#generation, new PlaybackError(
+        'AUDIO_SCHEDULER_FAILED',
+        `Could not adjust master volume: ${messageOf(cause)}`,
+        cause,
+      ))
+    }
   }
 
   async play(snapshot: PlaybackSnapshot, startTick: number): Promise<void> {
@@ -205,6 +237,16 @@ export class PlaybackController {
           'AUDIO_CONTEXT_SUSPENDED',
           'The audio context is suspended. Use Play again to retry.',
         )
+      }
+      try {
+        const gain = context.createGain()
+        this.#masterGain = gain
+        const initial = this.#masterVolume / 100
+        gain.gain.setValueAtTime(initial, context.currentTime)
+        this.#volumeRamp = { start: initial, target: initial, startTime: context.currentTime, endTime: context.currentTime }
+        gain.connect(context.destination)
+      } catch (cause) {
+        throw new PlaybackError('AUDIO_SCHEDULER_FAILED', `Could not initialize master volume: ${messageOf(cause)}`, cause)
       }
       const destinationTick = this.#originTick ?? startTick
       if (destinationTick === stableSnapshot.score.timing.durationTicks) {
@@ -524,6 +566,8 @@ export class PlaybackController {
 
   #releaseResources(generation: number): void {
     this.#releaseStream()
+    this.#masterGain?.disconnect()
+    this.#masterGain = null
     const context = this.#context
     this.#context = null
     if (context && context.state !== 'closed' && !this.#closingContexts.has(context)) {
@@ -599,8 +643,10 @@ export class PlaybackController {
 
     let scheduler: WebAudioScheduler
     try {
+      if (!this.#masterGain) throw new Error('Master gain is unavailable')
       scheduler = new WebAudioScheduler(context, this.#generator, {
         ...this.#options.schedulerOptions,
+        outputNode: this.#masterGain,
         onError: (error) => this.#handleSchedulerError(generation, error),
       })
     } catch (cause) {

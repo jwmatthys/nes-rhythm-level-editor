@@ -129,12 +129,26 @@ class FakeBufferSource implements AudioBufferSourcePort {
   }
 }
 
+class FakeGain {
+  readonly events: { type: 'set' | 'ramp' | 'cancel'; value?: number; time: number }[] = []
+  connectedTo: AudioNode | null = null
+  disconnectCount = 0
+  readonly gain = {
+    setValueAtTime: (value: number, time: number) => { this.events.push({ type: 'set', value, time }) },
+    linearRampToValueAtTime: (value: number, time: number) => { this.events.push({ type: 'ramp', value, time }) },
+    cancelScheduledValues: (time: number) => { this.events.push({ type: 'cancel', time }) },
+  }
+  connect(destination: AudioNode): AudioNode { this.connectedTo = destination; return destination }
+  disconnect(): void { this.disconnectCount += 1 }
+}
+
 class FakeAudioContext implements PlaybackAudioContext {
   currentTime = 0
   readonly sampleRate: number
   state: AudioContextState = 'suspended'
   readonly destination = {} as AudioNode
   readonly sources: FakeBufferSource[] = []
+  readonly gains: FakeGain[] = []
   resumeCount = 0
   closeCount = 0
   failCreateBuffer = false
@@ -172,14 +186,9 @@ class FakeAudioContext implements PlaybackAudioContext {
   }
 
   createGain(): GainNode {
-    return {
-      gain: {
-        setValueAtTime() {},
-        linearRampToValueAtTime() {},
-      },
-      connect: () => this.destination,
-      disconnect() {},
-    } as unknown as GainNode
+    const gain = new FakeGain()
+    this.gains.push(gain)
+    return gain as unknown as GainNode
   }
 
   addEventListener(_type: 'statechange', callback: EventListener): void {
@@ -283,6 +292,80 @@ function createHarness({
 }
 
 describe('basic playback transport', () => {
+  it.each([0, 50, 100])('initializes post-fade master gain to %i%%', async (volume) => {
+    const { controller, context, snapshot } = createHarness()
+    controller.setMasterVolume(volume)
+    await controller.play(snapshot, 96)
+    expect(context.gains).toHaveLength(2)
+    expect(context.gains[0].events).toEqual([{ type: 'set', value: volume / 100, time: 0 }])
+    expect(context.gains[0].connectedTo).toBe(context.destination)
+    expect(context.gains[1].connectedTo).toBe(context.gains[0])
+    expect(context.gains[1].events).toEqual([
+      { type: 'set', value: 0, time: 0.02 },
+      { type: 'ramp', value: 1, time: 0.04 },
+    ])
+    expect(controller.state).toBe('playing')
+    controller.stop()
+    expect(context.gains.map((gain) => gain.disconnectCount)).toEqual([1, 1])
+  })
+
+  it('smooths rapid live changes without rebuilding and preserves gain through replacement', async () => {
+    const { controller, context, snapshot, sources, compilations, positions, animationFrames } = createHarness({ score: SEEK_SCORE })
+    controller.setMasterVolume(0)
+    await controller.play(snapshot, 96)
+    const master = context.gains[0]
+    const originalSources = [...context.sources]
+    controller.setMasterVolume(100)
+    context.currentTime = 0.01
+    controller.setMasterVolume(50)
+    expect(master.events.slice(-3)).toEqual([
+      { type: 'cancel', time: 0.01 },
+      { type: 'set', value: 0.5, time: 0.01 },
+      { type: 'ramp', value: 0.5, time: 0.03 },
+    ])
+    expect(compilations).toHaveLength(1)
+    expect(sources).toHaveLength(1)
+    expect(context.sources).toEqual(originalSources)
+    context.currentTime = 0.12
+    animationFrames.flushOne()
+    expect(positions.at(-1)).toBeGreaterThan(96)
+    expect(controller.seek(192)).toBe(true)
+    expect(controller.setChannelAudibility({ pulse1: false, pulse2: true, triangle: true, noise: true })).toBe(true)
+    expect(context.gains).toHaveLength(4)
+    for (const gain of context.gains.slice(1)) expect(gain.connectedTo).toBe(master)
+    expect(master.events.at(-1)).toEqual({ type: 'ramp', value: 0.5, time: 0.03 })
+    expect(context.closeCount).toBe(0)
+    controller.stop()
+    expect(positions.at(-1)).toBe(96)
+    expect(context.closeCount).toBe(1)
+    expect(context.gains.every((gain) => gain.disconnectCount === 1)).toBe(true)
+  })
+
+  it('uses the latest volume while audio is starting and completes silently at zero', async () => {
+    const shortScore: NormalizedScore = {
+      ...SCORE,
+      parts: [],
+      timing: { ...SCORE.timing, durationTicks: 48 },
+    }
+    const harness = createHarness({
+      score: shortScore,
+      channels: { ...CHANNELS, pulse1: { ...CHANNELS.pulse1, assignedPartId: null } },
+    })
+    let resume!: () => void
+    harness.context.resumeGate = new Promise<void>((resolve) => { resume = resolve })
+    const pending = harness.controller.play(harness.snapshot, 24)
+    harness.controller.setMasterVolume(50)
+    harness.controller.setMasterVolume(0)
+    resume()
+    await pending
+    expect(harness.context.gains[0].events).toEqual([{ type: 'set', value: 0, time: 0 }])
+    harness.context.sources.forEach((source) => source.finish())
+    harness.animationFrames.flushOne()
+    expect(harness.controller.state).toBe('stopped')
+    expect(harness.positions.at(-1)).toBe(24)
+    expect(harness.notices).toHaveLength(0)
+  })
+
   it('creates no AudioContext until Play and begins at the requested tick', async () => {
     const harness = createHarness({ sampleRate: 44_100 })
     expect(harness.controller.state).toBe('stopped')

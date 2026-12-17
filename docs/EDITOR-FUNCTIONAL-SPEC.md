@@ -1338,6 +1338,12 @@ Suggested extension:
 The file contains all information necessary to reopen and edit the project
 without the original MusicXML file.
 
+Version 2 projects have a stable UUID preserved across Save, Save As, and
+reopening. Opening validates the project before replacing the active session;
+unsaved changes are protected by the existing Save, Discard Changes, or Cancel
+prompt. Recent projects and Project Information are available through the
+native File menu.
+
 Opening a version 1 project requires saving an upgraded copy before editing.
 Canceling the upgrade leaves the original file unchanged.
 
@@ -1402,6 +1408,20 @@ Explicitly discarding unsaved changes may remove the corresponding snapshot
 when safe. Failed saves or restoration and canceled operations preserve
 relevant recovery data. The current implementation conservatively retains
 the snapshot when unsaved changes are discarded during project replacement.
+
+### 20.6 External project-file changes
+
+External modification detection is intentionally deferred beyond the initial
+release. The editor does not watch open project files, notify users, reload or
+merge external changes, or coordinate concurrent editors and resolve their
+conflicts. The initial release uses one project in one window; monitoring and
+conflict resolution are not justified by current requirements.
+
+External changes are not automatically detected, and a later Save may
+overwrite changes made since the project was opened. Users should avoid editing
+the same project simultaneously in multiple applications. This limitation is
+accepted for the initial release; validation, atomic saving, unsaved-change
+protection, and crash recovery remain in place.
 
 ---
 
@@ -1818,6 +1838,7 @@ The initial editor includes:
 The following are outside the initial editor scope:
 
 - MusicXML reimport.
+- External project-file change detection and conflict resolution.
 - Multi-window project management and cross-window audio coordination.
 - Editing imported musical notes.
 - Musical FX.

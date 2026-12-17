@@ -179,12 +179,23 @@ Deferred:
 
 ## Phase 6 — Project Persistence
 
-Status: in progress; manual project saving and opening are implemented.
+Status: **complete**. Phase 7 — NES audio preview is the next implementation
+phase.
 
-Implemented so far:
+Completed subphases:
 
-- A standalone version 1 ZIP container library with structural validation and
-  original MusicXML or MXL byte preservation.
+- 6A — Native Project Persistence.
+- 6B — Editor Session Integration.
+- 6C — Save/Open Workflow.
+- 6D — Autosave and Crash Recovery.
+- 6E — Recent Projects.
+- 6F — Project Information.
+
+Implemented:
+
+- A ZIP container library supporting version 2 identities and version 1
+  compatibility, with structural validation and original MusicXML or MXL
+  byte preservation.
 - A typed project-file service and native, scope-checked binary read/write
   commands. Writes use same-directory temporary files and atomic replacement;
   Unix directory synchronization failures are reported separately after replacement.
@@ -226,8 +237,17 @@ Verified locally:
   system shutdown paths, has not been performed.
 - Windows and Linux behavior remains unverified.
 
-Overall Phase 6 remains **in progress**, pending an explicit decision about
-external project-file change detection.
+External project-file change detection is intentionally deferred beyond the
+initial release. The single-project, single-window workflow does not justify
+monitoring and conflict-resolution complexity under current requirements.
+External modifications are not automatically detected, and a later Save may
+overwrite changes made since opening the file. Users should avoid editing the
+same project simultaneously in multiple applications. Validation, atomic
+saving, unsaved-change protection, and recovery remain in place.
+
+Phase 6 closure verification: typecheck, lint, 182 frontend tests, frontend
+build, 25 Rust tests, and `cargo check` passed on macOS. No new native manual
+acceptance testing or Tauri rebuild was performed for this documentation task.
 
 Phase 6D — Autosave and Crash Recovery: **implemented**. Version 2 project
 containers carry a stable UUID across Save, Save As, and reopening. Version 1

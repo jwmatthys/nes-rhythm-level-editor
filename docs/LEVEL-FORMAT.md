@@ -971,12 +971,11 @@ reimports.
 The editor must not rely solely on staff names because names may
 be duplicated.
 
-### 15.2 Exact Project Container
+### 15.2 Project Container Decision
 
-Choose the physical `.pwnme` representation.
-
-A ZIP-based container containing MusicXML and JSON is a reasonable
-candidate, but this has not yet been finalized.
+The editor uses a ZIP-based `.pwnme` container containing the original
+MusicXML or MXL and JSON project data. Container details and version
+compatibility are documented in TECHNICAL-ARCHITECTURE.md.
 
 ### 15.3 Noise Hardware Envelope
 
@@ -1054,10 +1053,9 @@ The NES Rhythm Game currently implements:
 - Exact musical arrival timestamps.
 - Frame-budget and synchronization tests.
 
-The following integration work remains:
+The editor implements MusicXML import, normalization, and editable project
+persistence. The following integration work remains:
 
-- MusicXML import and normalization.
-- Editable project persistence.
 - Versioned JSON export.
 - Game-specific level import adapter.
 - Noise hardware-envelope support.

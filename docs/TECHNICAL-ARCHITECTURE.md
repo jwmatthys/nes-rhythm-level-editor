@@ -989,12 +989,12 @@ The typed project-file service serializes and validates a complete container
 before invoking the native write command, and validates bytes returned by the
 native read command before exposing a project. The native commands transport
 opaque bytes; callers must use the typed service rather than invoking them
-directly. The native File menu provides New Project, Open, Save, Save As, and
-return to the welcome screen; the editor toolbar does not duplicate those
-navigation commands. Original input is read once through a scoped native
-command, staged in a temporary file for the importer, and retained as bytes in
-the session; the importer and container therefore use the same
-snapshot. The temporary file is released after import.
+directly. The native File menu provides New Project, Open, Open Recent, Save,
+Save As, Project Information, and return to the welcome screen; the editor
+toolbar does not duplicate those navigation commands. Original input is read
+once through a scoped native command, staged in a temporary file for the
+importer, and retained as bytes in the session; the importer and container
+therefore use the same snapshot. The temporary file is released after import.
 
 Persistent data and editor view settings are captured in the existing
 container. Selection, undo/redo history, and interaction state are transient.
@@ -1044,7 +1044,19 @@ and macOS `F_FULLFSYNC` is not used.
 Existing file permissions are copied to the replacement, but other metadata
 such as ACLs and extended attributes is not preserved. Symbolic-link
 destinations are rejected. The service does not detect external modifications
-or coordinate concurrent writers; those protections remain future work.
+or coordinate concurrent writers. External-change detection is intentionally
+deferred beyond the initial release: no project-file watcher, modification
+timestamp or hash tracking, external-change notification, automatic reload,
+merge, or conflict-resolution dialog is implemented. Container hashes check
+integrity, not changes to an open file. The single-project, single-window
+initial workflow does not justify monitoring and conflict-resolution complexity
+under current requirements.
+
+A later Save may overwrite changes made externally since the file was opened;
+users should avoid editing the same project in multiple applications.
+Existing validation, atomic saving, unsaved-change protection, and recovery
+remain in place. The recovery storage ownership lock described below protects
+recovery storage, not project files from concurrent editors.
 The native scope check and path operations do not provide
 a defense against a local process racing path or symlink changes.
 
@@ -1671,15 +1683,15 @@ Implementation should proceed through independently verifiable phases.
 - Implement undo/redo.
 - Implement immediate validation feedback.
 
-### Phase 6: Project persistence
+### Phase 6: Project persistence — complete
 
-- Implement project container.
-- Implement Save and Save As.
-- Implement autosave.
-- Implement crash recovery.
-- Decide whether to implement external project-file change detection.
+- Project container and editor session integration.
+- Open, Save, Save As, and unsaved-change protection.
+- Autosave and crash recovery.
+- Recent Projects and Project Information.
+- External project-file change detection is deferred beyond the initial release.
 
-### Phase 7: NES audio preview
+### Phase 7: NES audio preview — next
 
 - Integrate NES APU emulation.
 - Implement playback transport.

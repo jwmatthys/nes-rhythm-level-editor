@@ -2,6 +2,7 @@ import json
 import zipfile
 from pathlib import Path
 
+from importer import musicxml_importer
 from importer.musicxml_importer import import_request, round_tempo
 
 
@@ -83,6 +84,47 @@ def test_malformed_xml_is_reported():
     assert response["success"] is False
     assert any(error["code"] in {"MALFORMED_XML", "UNSUPPORTED_MUSICXML"}
                for error in response["diagnostics"])
+
+
+def test_standard_musicxml_doctype_is_removed_before_parsing(tmp_path: Path, monkeypatch):
+    score = tmp_path / "score.musicxml"
+    xml = (FIXTURES / "single-part.musicxml").read_text()
+    score.write_text(xml.replace(
+        '?>',
+        '?>\n<!DOCTYPE score-partwise PUBLIC '
+        '"-//Recordare//DTD MusicXML 4.0 Partwise//EN" '
+        '"http://www.musicxml.org/dtds/partwise.dtd">',
+        1,
+    ))
+    original_parse = musicxml_importer.converter.parse
+
+    def parse_without_doctype(path, **kwargs):
+        assert b"<!DOCTYPE" not in Path(path).read_bytes()
+        return original_parse(path, **kwargs)
+
+    monkeypatch.setattr(musicxml_importer.converter, "parse", parse_without_doctype)
+    response = import_request({
+        "protocolVersion": 1,
+        "operation": "importMusicXML",
+        "inputPath": str(score),
+    })
+    assert response["success"] is True
+    assert response["score"]["parts"][0]["notes"][0]["midiPitch"] == 60
+
+
+def test_doctype_with_internal_entities_is_rejected(tmp_path: Path):
+    score = tmp_path / "score.musicxml"
+    score.write_text(
+        '<!DOCTYPE score-partwise [<!ENTITY xxe SYSTEM "file:///etc/passwd">]>'
+        '<score-partwise>&xxe;</score-partwise>'
+    )
+    response = import_request({
+        "protocolVersion": 1,
+        "operation": "importMusicXML",
+        "inputPath": str(score),
+    })
+    assert response["success"] is False
+    assert response["diagnostics"][0]["code"] == "UNSAFE_XML"
 
 
 def test_mxl_archive_is_supported(tmp_path: Path):

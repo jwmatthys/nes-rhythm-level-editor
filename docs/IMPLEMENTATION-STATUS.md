@@ -49,15 +49,17 @@ The application and game repositories remain independent.
 
 ## Phase 3 — MusicXML Importer
 
-Status: implemented and locally tested; packaged sidecar execution is
-awaiting platform verification.
+Status: implemented and locally tested; Apple Silicon sidecar execution is
+verified, while native Tauri invocation and Windows, macOS Intel, and Linux
+packaging remain unverified.
 
 Implemented:
 
 - Isolated Python importer under `importer/`.
 - Pinned music21, PyInstaller, and pytest dependencies.
 - Version 1 JSON request/response protocol.
-- XML/MXL size, archive-path, entity, and decompression safeguards.
+- XML/MXL size, archive-path, entity, and decompression safeguards; the standard
+  MusicXML 4.0 partwise DOCTYPE is removed before parsing.
 - Repeat expansion, tie consolidation, changing meters, triplets, pitch
   validation, stable part identifiers, and 96-PPQ normalization.
 - Tauri shell integration and target-specific sidecar configuration.
@@ -66,16 +68,55 @@ Implemented:
 
 Verified locally:
 
-- 10 Python importer tests passed.
-- 33 TypeScript/Vitest tests passed.
-- TypeScript, lint, frontend build, Rust check, and macOS Tauri build passed.
+- 14 Python importer tests passed.
+- The packaged macOS Apple Silicon sidecar built and directly imported the
+  changing-meter fixture using protocol version 1.
+- The importer response is parsed and validated by the frontend wrapper.
 
 Not yet verified:
 
-- Bundled sidecar execution from an installed application.
-- Windows, macOS Intel, macOS Apple Silicon, and Linux sidecars.
+- Native Tauri file-picker and sidecar invocation from the running app.
+- Windows, macOS Intel, and Linux sidecars.
 - Cross-platform GitHub Actions packaging jobs.
 
 Deferred:
 
-- Five-track editor UI and all later roadmap phases.
+- All roadmap phases after Phase 4.
+
+## Phase 4 — Read-Only Editor Workspace
+
+Status: implemented; automated and browser-preview checks pass. Native
+file-picker interaction remains unverified.
+
+Implemented:
+
+- MusicXML/MXL welcome and import flow using the native Tauri dialog plugin.
+- Rust minimum version raised to 1.94 to meet the dialog plugin requirement.
+- Five ordered lanes with shared tick/pixel mapping, meter-aware ruler,
+  read-only notes, and a manually positioned static playhead.
+- Part-to-channel assignment and in-memory tempo, instrument, volume, mute,
+  and solo controls.
+- Timeline zoom, horizontal scrolling, and a clearly labeled browser-only
+  normalized-score fixture.
+
+Verified locally:
+
+- 55 TypeScript/Vitest tests passed, including workspace and timeline behavior.
+- TypeScript checking, lint, production frontend build, Rust check, and all
+  14 Python importer tests passed.
+- The Vite browser preview rendered the fixture workspace and zoom interaction.
+- `tauri:dev` compiled and launched on macOS; the packaged importer was run
+  directly against a MusicXML fixture.
+- The macOS Apple Silicon Tauri bundle built successfully.
+
+Not yet verified:
+
+- Native file-picker interaction and importer invocation from the Tauri UI.
+  The local computer-use tool could not bind the running development app
+  because it was not recognized as an installed application.
+- Windows, macOS Intel, and Linux builds; cross-platform CI remains authoritative.
+
+Deferred:
+
+- Playback, audio preview, note editing, project persistence, and all later
+  roadmap features.

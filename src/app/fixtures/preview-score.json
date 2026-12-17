@@ -1,0 +1,70 @@
+{
+  "parts": [
+    {
+      "id": "P-noise",
+      "displayName": "Percussion",
+      "percussion": true,
+      "notes": [
+        { "id": "P-noise-n1", "sourcePartId": "P-noise", "onsetTick": 0, "durationTicks": 24, "midiPitch": 48 },
+        { "id": "P-noise-n2", "sourcePartId": "P-noise", "onsetTick": 96, "durationTicks": 24, "midiPitch": 51 },
+        { "id": "P-noise-n3", "sourcePartId": "P-noise", "onsetTick": 192, "durationTicks": 24, "midiPitch": 55 },
+        { "id": "P-noise-n4", "sourcePartId": "P-noise", "onsetTick": 288, "durationTicks": 24, "midiPitch": 60 },
+        { "id": "P-noise-n5", "sourcePartId": "P-noise", "onsetTick": 384, "durationTicks": 24, "midiPitch": 63 }
+      ]
+    },
+    {
+      "id": "P-lead",
+      "displayName": "Lead",
+      "percussion": false,
+      "notes": [
+        { "id": "P-lead-n1", "sourcePartId": "P-lead", "onsetTick": 0, "durationTicks": 48, "midiPitch": 72 },
+        { "id": "P-lead-n2", "sourcePartId": "P-lead", "onsetTick": 48, "durationTicks": 48, "midiPitch": 67 },
+        { "id": "P-lead-n3", "sourcePartId": "P-lead", "onsetTick": 144, "durationTicks": 96, "midiPitch": 69 },
+        { "id": "P-lead-n4", "sourcePartId": "P-lead", "onsetTick": 288, "durationTicks": 96, "midiPitch": 71 },
+        { "id": "P-lead-n5", "sourcePartId": "P-lead", "onsetTick": 432, "durationTicks": 48, "midiPitch": 72 }
+      ]
+    },
+    {
+      "id": "P-lead-2",
+      "displayName": "Lead",
+      "percussion": false,
+      "notes": [
+        { "id": "P-lead-2-n1", "sourcePartId": "P-lead-2", "onsetTick": 0, "durationTicks": 96, "midiPitch": 60 },
+        { "id": "P-lead-2-n2", "sourcePartId": "P-lead-2", "onsetTick": 192, "durationTicks": 96, "midiPitch": 62 },
+        { "id": "P-lead-2-n3", "sourcePartId": "P-lead-2", "onsetTick": 384, "durationTicks": 96, "midiPitch": 64 }
+      ]
+    },
+    {
+      "id": "P-bass",
+      "displayName": "Bass",
+      "percussion": false,
+      "notes": [
+        { "id": "P-bass-n1", "sourcePartId": "P-bass", "onsetTick": 0, "durationTicks": 192, "midiPitch": 48 },
+        { "id": "P-bass-n2", "sourcePartId": "P-bass", "onsetTick": 192, "durationTicks": 192, "midiPitch": 43 },
+        { "id": "P-bass-n3", "sourcePartId": "P-bass", "onsetTick": 384, "durationTicks": 192, "midiPitch": 40 }
+      ]
+    },
+    {
+      "id": "P-extra",
+      "displayName": "Counterline",
+      "percussion": false,
+      "notes": [
+        { "id": "P-extra-n1", "sourcePartId": "P-extra", "onsetTick": 72, "durationTicks": 24, "midiPitch": 79 },
+        { "id": "P-extra-n2", "sourcePartId": "P-extra", "onsetTick": 168, "durationTicks": 24, "midiPitch": 76 },
+        { "id": "P-extra-n3", "sourcePartId": "P-extra", "onsetTick": 264, "durationTicks": 24, "midiPitch": 74 },
+        { "id": "P-extra-n4", "sourcePartId": "P-extra", "onsetTick": 360, "durationTicks": 24, "midiPitch": 76 }
+      ]
+    }
+  ],
+  "timing": {
+    "bpm": 120,
+    "ticksPerQuarter": 96,
+    "durationTicks": 1536,
+    "timeSignatures": [
+      { "tick": 0, "numerator": 4, "denominator": 4 },
+      { "tick": 768, "numerator": 3, "denominator": 4 },
+      { "tick": 1056, "numerator": 4, "denominator": 4 },
+      { "tick": 1440, "numerator": 2, "denominator": 4 }
+    ]
+  }
+}

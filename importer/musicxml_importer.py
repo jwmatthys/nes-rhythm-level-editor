@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 import tempfile
 import zipfile
@@ -19,6 +20,11 @@ MAX_INPUT_BYTES = 50 * 1024 * 1024
 MAX_MXL_BYTES = 100 * 1024 * 1024
 MAX_MXL_UNCOMPRESSED_BYTES = 250 * 1024 * 1024
 TICKS_PER_QUARTER = 96
+MUSICXML_DOCTYPE = re.compile(
+    rb'<!DOCTYPE\s+score-partwise\s+PUBLIC\s+'
+    rb'"-//Recordare//DTD MusicXML 4\.0 Partwise//EN"\s+'
+    rb'"http://www\.musicxml\.org/dtds/partwise\.dtd"\s*>'
+)
 
 
 def diagnostic(code: str, message: str, **details: object) -> dict:
@@ -130,7 +136,7 @@ def validate_xml(path: Path) -> list[dict]:
     except OSError as exc:
         return [diagnostic("FILE_READ_ERROR", f"Could not read XML: {exc}",
                            partId=None, partName=None)]
-    lowered = data[:2 * 1024 * 1024].lower()
+    lowered = MUSICXML_DOCTYPE.sub(b"", data).lower()
     if b"<!doctype" in lowered or b"<!entity" in lowered:
         return [diagnostic("UNSAFE_XML",
                            "Document type and external entity declarations are not allowed.",
@@ -254,6 +260,13 @@ def normalize_score(path: Path) -> tuple[Optional[dict], list[dict]]:
             tempdir.cleanup()
             return None, [diagnostic("MALFORMED_MXL", str(exc),
                                      partId=None, partName=None)]
+    else:
+        original_data = path.read_bytes()
+        sanitized_data = MUSICXML_DOCTYPE.sub(b"", original_data)
+        if sanitized_data != original_data:
+            tempdir = tempfile.TemporaryDirectory(prefix="pw-musicxml-")
+            parse_path = Path(tempdir.name) / path.name
+            parse_path.write_bytes(sanitized_data)
 
     try:
         score = converter.parse(str(parse_path), forceSource=True)

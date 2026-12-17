@@ -3,8 +3,8 @@
 A cross-platform desktop editor for NES music and NES Rhythm Game levels,
 built with Tauri 2, React, TypeScript, Vite, and Rust.
 
-This repository currently contains the application foundation. MusicXML import,
-piano-roll editing, projectile editing, playback, project persistence, export,
+The application imports MusicXML into a read-only, five-track workspace.
+Note editing, projectile editing, playback, project persistence, export,
 and NES preview are deferred implementation phases.
 
 ## Prerequisites
@@ -14,19 +14,25 @@ and NES preview are deferred implementation phases.
 - Rust stable
 - Cargo
 - Tauri 2 platform prerequisites
-
-Do not install cc65 or the Python/music21 sidecar for Phase 1.
+- Python 3 and the dependencies in `importer/requirements.txt` to build the
+  MusicXML importer sidecar
 
 ## Development
 
 ```sh
 npm ci
+python3 -m pip install -r importer/requirements.txt
+npm run importer:build
 npm run dev
 npm run tauri:dev
 ```
 
 `npm run dev` starts the Vite frontend only. `npm run tauri:dev` launches the
 desktop application.
+Rebuild the importer sidecar with `npm run importer:build` after changing its
+Python source. The desktop app uses this packaged executable, not system Python.
+For uncompressed XML, the importer accepts the standard MusicXML 4.0 partwise
+DOCTYPE and rejects other document type or entity declarations.
 
 ## Checks and builds
 

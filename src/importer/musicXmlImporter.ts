@@ -124,9 +124,11 @@ export async function importMusicXml(
       diagnostics: [{
         code: 'IMPORTER_PROCESS_ERROR',
         severity: 'error',
-        message: error instanceof Error
-          ? error.message
-          : 'The MusicXML importer could not be started.',
+        message: typeof error === 'string'
+          ? error
+          : error instanceof Error
+            ? error.message
+            : 'The MusicXML importer could not be started.',
       }],
     }
   }

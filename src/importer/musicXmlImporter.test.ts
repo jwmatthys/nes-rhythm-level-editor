@@ -1,6 +1,8 @@
-import { describe, expect, it } from 'vitest'
+import { Command } from '@tauri-apps/plugin-shell'
+import { describe, expect, it, vi } from 'vitest'
 import {
   convertAndValidateImporterResponse,
+  importMusicXml,
   parseImporterResponse,
 } from './musicXmlImporter'
 
@@ -100,5 +102,22 @@ describe('MusicXML importer protocol', () => {
         message: 'Malformed MusicXML.',
       }],
     })
+  })
+
+  it('surfaces string errors returned by the Tauri shell plugin', async () => {
+    const execute = vi.spyOn(Command.prototype, 'execute')
+      .mockRejectedValue('sidecar not allowed')
+    try {
+      expect(await importMusicXml('/path/with spaces.musicxml')).toEqual({
+        success: false,
+        diagnostics: [{
+          code: 'IMPORTER_PROCESS_ERROR',
+          severity: 'error',
+          message: 'sidecar not allowed',
+        }],
+      })
+    } finally {
+      execute.mockRestore()
+    }
   })
 })

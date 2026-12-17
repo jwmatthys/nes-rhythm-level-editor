@@ -6,7 +6,7 @@ authors = ["Pickle Waterfall"]
 license = "MIT"
 repository = "https://github.com/jwmatthys/nes-rhythm-level-editor"
 edition = "2024"
-rust-version = "1.92"
+rust-version = "1.94"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
@@ -24,3 +24,4 @@ log = "0.4"
 tauri = { version = "2.13.1", features = [] }
 tauri-plugin-log = "2"
 tauri-plugin-shell = "2"
+tauri-plugin-dialog = "2"

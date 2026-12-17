@@ -23,7 +23,7 @@ import { MasterVolumePreference } from './app/masterVolumePreference'
 import './App.css'
 
 const PROJECT_FILTER = [{ name: 'NES Music Level Editor Project', extensions: ['pwnme'] }]
-const WELCOME_SIZE = new LogicalSize(584, 480)
+const WELCOME_SIZE = new LogicalSize(584, 540)
 const EDITOR_SIZE = new LogicalSize(1280, 800)
 
 interface RecoveryItem {
@@ -604,6 +604,26 @@ function App() {
       })
       .catch(() => setError('Could not enable native project menu commands.'))
     return () => { disposed = true; unlisten?.() }
+  }, [desktop])
+
+  useEffect(() => {
+    if (!desktop || !navigator.platform.startsWith('Win')) return
+    const handleShortcut = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || !event.ctrlKey || event.altKey || event.metaKey) return
+      const key = event.key.toLowerCase()
+      const action = key === 's' ? event.shiftKey ? 'project-save-as' : 'project-save'
+        : event.shiftKey ? null
+          : key === 'n' ? 'project-new'
+            : key === 'o' ? 'project-open'
+              : key === 'q' ? 'protected-quit' : null
+      if (!action) return
+      event.preventDefault()
+      if (event.repeat) return
+      if (action === 'protected-quit') requestCloseRef.current()
+      else menuActionRef.current(action)
+    }
+    window.addEventListener('keydown', handleShortcut)
+    return () => window.removeEventListener('keydown', handleShortcut)
   }, [desktop])
 
   function loadBrowserFixture() {

@@ -62,6 +62,8 @@ Implemented:
   MusicXML 4.0 partwise DOCTYPE is removed before parsing.
 - Repeat expansion, tie consolidation, changing meters, triplets, pitch
   validation, stable part identifiers, and 96-PPQ normalization.
+- Seven-tick gaps between adjacent repeated notes and half-duration staccato
+  imports; preview treats rests that collapse to zero frames as adjacent notes.
 - Tauri shell integration and target-specific sidecar configuration.
 - TypeScript response parsing and Phase 2 normalized-score validation.
 - Python and Vitest importer tests.

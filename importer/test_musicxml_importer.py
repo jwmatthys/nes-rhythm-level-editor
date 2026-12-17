@@ -35,8 +35,98 @@ def test_tied_notes_are_combined():
     assert response["success"] is True
     notes = response["score"]["parts"][0]["notes"]
     assert notes[0]["onsetTick"] == 0
-    assert notes[0]["durationTicks"] == 192
+    assert [note["durationTicks"] for note in notes] == [185, 89, 96]
     assert len(notes) == 3
+
+
+def test_articulations_preserve_onsets_and_shorten_sounding_durations():
+    response = import_fixture("articulations.musicxml")
+    assert response["success"] is True
+    score = response["score"]
+    notes = score["parts"][0]["notes"]
+    assert [note["onsetTick"] for note in notes] == [0, 96, 192, 384, 432, 437, 440, 536]
+    assert [note["durationTicks"] for note in notes] == [89, 89, 185, 24, 3, 3, 96, 216]
+    assert score["timing"]["durationTicks"] == 776
+
+
+def test_repeated_notes_only_shorten_when_adjacent_and_not_staccato(tmp_path: Path):
+    score_path = tmp_path / "repetitions.musicxml"
+    score_path.write_text("""<?xml version="1.0"?>
+<score-partwise version="4.0">
+  <part-list><score-part id="P1"><part-name>Repetitions</part-name></score-part></part-list>
+  <part id="P1"><measure number="1">
+    <attributes><divisions>96</divisions><time><beats>4</beats><beat-type>4</beat-type></time></attributes>
+    <note><pitch><step>C</step><octave>4</octave></pitch><duration>3</duration></note>
+    <note><pitch><step>C</step><octave>4</octave></pitch><duration>3</duration></note>
+    <note><pitch><step>D</step><octave>4</octave></pitch><duration>96</duration></note>
+    <note><rest/><duration>12</duration></note>
+    <note><pitch><step>D</step><octave>4</octave></pitch><duration>96</duration></note>
+    <note><pitch><step>D</step><octave>4</octave></pitch><duration>48</duration><notations><articulations><staccato/></articulations></notations></note>
+    <note><pitch><step>D</step><octave>4</octave></pitch><duration>48</duration></note>
+  </measure></part>
+</score-partwise>""")
+    response = import_request({
+        "protocolVersion": 1,
+        "operation": "importMusicXML",
+        "inputPath": str(score_path),
+    })
+    assert response["success"] is True
+    notes = response["score"]["parts"][0]["notes"]
+    assert [note["onsetTick"] for note in notes] == [0, 3, 6, 114, 210, 258]
+    assert [note["durationTicks"] for note in notes] == [1, 3, 96, 89, 24, 48]
+
+
+def test_staccatissimo_is_not_treated_as_staccato(tmp_path: Path):
+    source = (FIXTURES / "articulations.musicxml").read_text()
+    score_path = tmp_path / "staccatissimo.musicxml"
+    score_path.write_text(source.replace("<staccato/>", "<staccatissimo/>", 1))
+    response = import_request({
+        "protocolVersion": 1,
+        "operation": "importMusicXML",
+        "inputPath": str(score_path),
+    })
+    assert response["success"] is True
+    assert response["score"]["parts"][0]["notes"][3]["durationTicks"] == 48
+
+
+def test_staccato_rounds_only_the_final_tied_segment(tmp_path: Path):
+    source = (FIXTURES / "articulations.musicxml").read_text()
+    score_path = tmp_path / "odd-final-segment.musicxml"
+    score_path.write_text(source.replace(
+        '<duration>48</duration><tie type="stop"/><type>eighth</type>'
+        '<notations><tied type="stop"/><articulations><staccato/>',
+        '<duration>5</duration><tie type="stop"/><type>eighth</type>'
+        '<notations><tied type="stop"/><articulations><staccato/>',
+    ))
+    response = import_request({
+        "protocolVersion": 1,
+        "operation": "importMusicXML",
+        "inputPath": str(score_path),
+    })
+    assert response["success"] is True
+    assert response["score"]["parts"][0]["notes"][-1]["durationTicks"] == 195
+
+
+def test_shortening_notes_does_not_hide_notated_overlaps(tmp_path: Path):
+    score_path = tmp_path / "overlap.musicxml"
+    score_path.write_text("""<?xml version="1.0"?>
+<score-partwise version="4.0">
+  <part-list><score-part id="P1"><part-name>Overlap</part-name></score-part></part-list>
+  <part id="P1"><measure number="1">
+    <attributes><divisions>96</divisions><time><beats>4</beats><beat-type>4</beat-type></time></attributes>
+    <note><pitch><step>C</step><octave>4</octave></pitch><duration>96</duration></note>
+    <backup><duration>2</duration></backup>
+    <note><pitch><step>D</step><octave>4</octave></pitch><duration>96</duration></note>
+  </measure></part>
+</score-partwise>""")
+    response = import_request({
+        "protocolVersion": 1,
+        "operation": "importMusicXML",
+        "inputPath": str(score_path),
+    })
+    assert response["success"] is False
+    assert any(error["code"] == "OVERLAPPING_NOTES"
+               for error in response["diagnostics"])
 
 
 def test_changing_meters_preserve_measure_boundaries():

@@ -292,8 +292,7 @@ function makeEvents(input: AudioEventInput): AudioCompilation {
           kind: 'noteOff',
           noteId: current.note.id,
         })
-      } else if (next.startFrame === current.endFrame &&
-        next.note.onsetTick === current.note.onsetTick + current.note.durationTicks) {
+      } else if (next.startFrame === current.endFrame) {
         continue
       } else {
         diagnostics.push(error(

@@ -269,19 +269,54 @@ describe('musical audio event compilation', () => {
     })
   })
 
-  it('rejects a rest that disappears when note-off and next onset quantize together', () => {
+  it('plays notes adjacent when a rest disappears after frame quantization', () => {
     const result = compileAudioEvents(makeInput({
       pulse1: [
         note('first', 'pulse1-part', 1, 4, 60),
         note('second', 'pulse1-part', 6, 4, 62),
       ],
     }, 240, 12))
-    expect(result.diagnostics[0]).toMatchObject({
-      code: 'UNREPRESENTABLE_EVENT_COLLISION',
-      channel: 'pulse1',
-      entityIds: ['first'],
-      frame: 1n,
-    })
+    expect(result.valid).toBe(true)
+    expect(result.events.map(({ frame, kind, noteId }) => [frame, kind, noteId])).toEqual([
+      [0n, 'noteOn', 'first'],
+      [1n, 'noteOn', 'second'],
+      [2n, 'noteOff', 'second'],
+    ])
+  })
+
+  it('preserves a rest when it spans at least one frame', () => {
+    const result = compileAudioEvents(makeInput({
+      pulse1: [
+        note('first', 'pulse1-part', 0, 93, 60),
+        note('second', 'pulse1-part', 96, 93, 60),
+      ],
+    }))
+    expect(result.valid).toBe(true)
+    expect(result.events.map(({ frame, kind, noteId }) => [frame, kind, noteId])).toEqual([
+      [0n, 'noteOn', 'first'],
+      [29n, 'noteOff', 'first'],
+      [30n, 'noteOn', 'second'],
+      [59n, 'noteOff', 'second'],
+    ])
+  })
+
+  it('preserves seven-tick gaps between repeated notes at the fastest tempo', () => {
+    const result = compileAudioEvents(makeInput({
+      pulse1: [
+        note('first', 'pulse1-part', 0, 89, 60),
+        note('second', 'pulse1-part', 96, 89, 60),
+        note('third', 'pulse1-part', 192, 89, 60),
+      ],
+    }, 240))
+    expect(result.valid).toBe(true)
+    expect(result.events.map(({ frame, kind, noteId }) => [frame, kind, noteId])).toEqual([
+      [0n, 'noteOn', 'first'],
+      [14n, 'noteOff', 'first'],
+      [15n, 'noteOn', 'second'],
+      [29n, 'noteOff', 'second'],
+      [30n, 'noteOn', 'third'],
+      [44n, 'noteOff', 'third'],
+    ])
   })
 
   it('allows percussion retriggers to supersede an earlier burst termination', () => {

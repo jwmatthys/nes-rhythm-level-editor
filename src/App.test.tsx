@@ -112,6 +112,7 @@ beforeEach(() => {
   mocks.destroy.mockResolvedValue(undefined)
   mocks.invoke.mockImplementation(async (command: string, args: unknown, options?: { headers: Record<string, string> }) => {
     if (command === 'initialize_recent_projects') return
+    if (command === 'set_playback_menu_locked') return
     if (command === 'record_recent_project' && typeof args === 'object' && args !== null && 'path' in args) {
       const path = String(args.path)
       recentPaths = [path, ...recentPaths.filter((entry) => entry !== path)].slice(0, 10)
@@ -190,6 +191,52 @@ async function firstSave(path = '/first.pwnme') {
   await waitFor(() => expect(files.has(path)).toBe(true))
   await waitFor(() => expect(screen.getByText(path.split('/').pop()!)).toBeTruthy())
 }
+
+describe('playback project command lock', () => {
+  it('blocks native menu actions during startup while still allowing window close', async () => {
+    const original = globalThis.AudioContext
+    const close = vi.fn(async () => {})
+    vi.stubGlobal('AudioContext', class {
+      state: AudioContextState = 'suspended'
+      resume() { return new Promise<void>(() => {}) }
+      close = close
+    })
+    try {
+      await importProject()
+      fireEvent.click(screen.getByRole('button', { name: 'Play' }))
+      await waitFor(() => expect(mocks.invoke).toHaveBeenCalledWith('set_playback_menu_locked', { locked: true }))
+      const opens = vi.mocked(open).mock.calls.length
+      for (const action of ['project-new', 'project-open', 'recent-open-0', 'project-save', 'project-save-as', 'project-welcome', 'project-information']) {
+        chooseMenuAction(action)
+      }
+      expect(open).toHaveBeenCalledTimes(opens)
+      expect(save).not.toHaveBeenCalled()
+      expect(screen.queryByRole('dialog', { name: 'Project Information' })).toBeNull()
+      expect(screen.getByRole('combobox', { name: 'Tempo' }).hasAttribute('disabled')).toBe(true)
+      vi.mocked(message).mockResolvedValueOnce('Cancel')
+      const closeHandler = mocks.onCloseRequested.mock.calls[0][0]
+      act(() => { closeHandler({ preventDefault: vi.fn() }) })
+      await waitFor(() => expect(message).toHaveBeenCalled())
+      expect(close).toHaveBeenCalledOnce()
+      expect(mocks.destroy).not.toHaveBeenCalled()
+      await waitFor(() => expect(mocks.invoke).toHaveBeenCalledWith('set_playback_menu_locked', { locked: false }))
+    } finally {
+      vi.stubGlobal('AudioContext', original)
+    }
+  })
+
+  it('does not start playback while a project operation is pending', async () => {
+    await importProject()
+    let cancel!: (path: null) => void
+    vi.mocked(open).mockReturnValueOnce(new Promise((resolve) => { cancel = resolve }))
+    chooseMenuAction('project-open')
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Play' }).hasAttribute('disabled')).toBe(true))
+    fireEvent.keyDown(document.body, { key: ' ' })
+    expect(screen.getByRole('button', { name: 'Stop' }).hasAttribute('disabled')).toBe(true)
+    await act(async () => { cancel(null); await Promise.resolve() })
+    expect(screen.getByRole('button', { name: 'Play' }).hasAttribute('disabled')).toBe(false)
+  })
+})
 
 describe('project information', () => {
   it('validates, commits one undoable change, and preserves metadata through Save As and reopen', async () => {

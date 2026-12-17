@@ -5,6 +5,35 @@ mod recovery_storage;
 
 use tauri::{Emitter, Manager};
 
+#[tauri::command]
+fn set_playback_menu_locked(
+  app: tauri::AppHandle,
+  recent: tauri::State<'_, recent_projects::RecentProjects<tauri::Wry>>,
+  locked: bool,
+) -> Result<(), String> {
+  let menu = app.menu().ok_or("Application menu is unavailable")?;
+  let mut file_menu = None;
+  let mut edit_menu = None;
+  for item in menu.items().map_err(|error| error.to_string())? {
+    if let Some(submenu) = item.as_submenu() {
+      match submenu.text().map_err(|error| error.to_string())?.as_str() {
+        "File" => file_menu = Some(submenu.clone()),
+        "Edit" => edit_menu = Some(submenu.clone()),
+        _ => {}
+      }
+    }
+  }
+  let file_menu = file_menu.ok_or("File menu is unavailable")?;
+  for id in ["project-new", "project-open", "project-save", "project-save-as", "project-information", "project-welcome"] {
+    let item = file_menu.get(id).and_then(|item| item.as_menuitem().cloned())
+      .ok_or_else(|| format!("Menu item {id} is unavailable"))?;
+    item.set_enabled(!locked).map_err(|error| error.to_string())?;
+  }
+  edit_menu.ok_or("Edit menu is unavailable")?
+    .set_enabled(!locked).map_err(|error| error.to_string())?;
+  recent.set_playback_locked(locked)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
   let app = tauri::Builder::default()
@@ -53,6 +82,7 @@ pub fn run() {
       }
     })
     .invoke_handler(tauri::generate_handler![
+      set_playback_menu_locked,
       project_persistence::read_project_file,
       project_persistence::write_project_file,
       recent_projects::initialize_recent_projects,

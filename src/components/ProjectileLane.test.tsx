@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import previewScore from '../app/fixtures/preview-score.json'
 import { createInitialEditorSession } from '../app/editorSession'
+import { ProjectSession } from '../app/projectSession'
 import * as projectileClipboard from '../app/projectileClipboard'
 import type { NormalizedScore, ProjectileEvent } from '../domain/types'
 import { EditorWorkspace } from './EditorWorkspace'
@@ -47,6 +48,27 @@ function clickAt(lane: HTMLElement, x: number, y = 20) {
 }
 
 describe('projectile lane', () => {
+  it('discards a pending paste and gesture if playback starts and stops before they finish', async () => {
+    const score = previewScore as NormalizedScore
+    const project = new ProjectSession(createInitialEditorSession(score))
+    const text = projectileClipboard.encodeProjectileClipboard([
+      { id: 'one', arrivalTick: 96, color: 'blue', trajectory: 4, speed: 2 },
+    ])!
+    let resolveClipboard!: (value: string) => void
+    vi.spyOn(projectileClipboard, 'readProjectileClipboard').mockReturnValue(
+      new Promise((resolve) => { resolveClipboard = resolve }),
+    )
+    render(<EditorWorkspace score={score} projectSession={project} />)
+    const lane = screen.getByTestId('track-projectiles')
+    fireEvent.pointerDown(lane, { pointerId: 1, clientX: 25, clientY: 20, button: 0 })
+    fireEvent.keyDown(lane, { key: 'v', metaKey: true })
+    fireEvent.click(screen.getByRole('button', { name: 'Play' }))
+    fireEvent.pointerUp(lane, { pointerId: 1, clientX: 25, clientY: 20, button: 0 })
+    await act(async () => { resolveClipboard(text); await Promise.resolve() })
+    expect(project.getSnapshot().session.projectiles).toEqual([])
+    expect(project.getSnapshot().session.undoStack).toEqual([])
+  })
+
   it('creates, toggles, selects, and undoes a projectile', () => {
     render(<EditorWorkspace score={previewScore as NormalizedScore} />)
     const lane = screen.getByTestId('track-projectiles')

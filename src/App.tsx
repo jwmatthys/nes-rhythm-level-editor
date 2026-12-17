@@ -13,7 +13,7 @@ import { UnsupportedProjectVersionError } from './app/projectContainer'
 import { RecoveryAutosave, type ProtectedRecovery } from './app/recoveryAutosave'
 import { nativeRecoveryTransport, readRecovery, type RecoveryCandidate } from './app/recoveryStorage'
 import { projectErrorMessage, projectFilename } from './app/projectWorkflow'
-import type { PlaybackNotice } from './audio/playbackController'
+import type { PlaybackNotice, PlaybackState } from './audio/playbackController'
 import { EditorWorkspace } from './components/EditorWorkspace'
 import { ProjectInformation } from './components/ProjectInformation'
 import { importMusicXmlWithSource, type ImporterDiagnostic } from './importer/musicXmlImporter'
@@ -74,6 +74,7 @@ function App() {
   const [informationOpen, setInformationOpen] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [playbackNotice, setPlaybackNotice] = useState<PlaybackNotice | null>(null)
+  const [playbackState, setPlaybackState] = useState<PlaybackState>('stopped')
   const [recoveryWarning, setRecoveryWarning] = useState<string | null>(null)
   const [recentWarning, setRecentWarning] = useState<string | null>(null)
   const [recoveryItems, setRecoveryItems] = useState<RecoveryItem[] | null>(null)
@@ -89,10 +90,22 @@ function App() {
   const requestCloseRef = useRef<() => void>(() => {})
   const menuActionRef = useRef<(action: string) => void>(() => {})
   const windowSizeOperation = useRef(Promise.resolve())
+  const menuSync = useRef(Promise.resolve())
   const windowShowsEditor = useRef(false)
   const desktop = isTauri()
   const browserFixtureEnabled = import.meta.env.DEV && !desktop
   const startupBlocked = desktop && (recoveryItems === null || recoveryItems.length > 0)
+
+  useEffect(() => {
+    if (!desktop) return
+    const locked = playbackState !== 'stopped'
+    menuSync.current = menuSync.current.then(() =>
+      invoke<void>('set_playback_menu_locked', { locked }),
+    ).catch((cause: unknown) => {
+      console.error('Could not update playback menu availability:', cause)
+      setError('Could not update menu availability. Project commands remain protected during playback.')
+    })
+  }, [desktop, playbackState])
 
   useEffect(() => {
     const flush = () => volumePreference.flush()
@@ -138,6 +151,7 @@ function App() {
   function setActiveSession(next: ProjectSession | null, protectedRecovery: ProtectedRecovery | null = null) {
     setInformationOpen(false)
     setPlaybackNotice(null)
+    setPlaybackState('stopped')
     sessionRef.current = next
     setSession(next)
     setSessionVersion((version) => version + 1)
@@ -247,6 +261,7 @@ function App() {
     action: () => Promise<boolean>,
   ) {
     if (startupBlocked) return
+    if (sessionRef.current?.isEditingLocked()) return
     if (operation.current) {
       if (kind === 'save' && operation.current === 'save') {
         queuedSave.current = sessionRef.current
@@ -447,6 +462,7 @@ function App() {
 
   function requestClose() {
     volumePreference.flush()
+    sessionRef.current?.stopPlayback()
     if (startupBlocked) {
       void getCurrentWindow().destroy().catch((cause) => setError(projectErrorMessage(cause, 'close')))
       return
@@ -545,7 +561,7 @@ function App() {
       else requestClose()
     }
     menuActionRef.current = (action) => {
-      if (informationOpen || startupBlocked) return
+      if (informationOpen || startupBlocked || sessionRef.current?.isEditingLocked()) return
       const recent = /^recent-open-(\d+)$/.exec(action)
       if (recent) {
         openProject(Number(recent[1]))
@@ -670,12 +686,16 @@ function App() {
           showProjectStatus={desktop}
           informationOpen={informationOpen}
           informationDisabled={busy}
-          onProjectInformation={() => setInformationOpen(true)}
+          canStartPlayback={() => !operation.current && !informationOpen}
+          onPlaybackStateChange={setPlaybackState}
+          onProjectInformation={() => {
+            if (!session.isEditingLocked() && !operation.current) setInformationOpen(true)
+          }}
           onPlaybackNotice={setPlaybackNotice}
           masterVolume={masterVolume}
           onMasterVolumeChange={changeMasterVolume}
         />
-        {informationOpen && <ProjectInformation project={session} onClose={() => setInformationOpen(false)} />}
+        {informationOpen && <ProjectInformation project={session} editingLocked={playbackState !== 'stopped'} onClose={() => setInformationOpen(false)} />}
         {warning}
         {playbackNotice && (
           <div

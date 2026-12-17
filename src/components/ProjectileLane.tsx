@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { Dispatch, PointerEvent as ReactPointerEvent } from 'react'
 import type { EditorSession, EditorSessionAction } from '../app/editorSession'
+import type { ProjectSession } from '../app/projectSession'
 import { decodeProjectileClipboard, encodeProjectileClipboard, readProjectileClipboard, writeProjectileClipboard } from '../app/projectileClipboard'
 import { createProjectile, deleteProjectiles, moveProjectiles, navigateDownbeat, pasteProjectiles, selectProjectilesInRange, snapProjectileTick, updateProjectile } from '../domain/projectileEditing'
 import { validateProjectileEvents } from '../domain/validation'
@@ -9,6 +10,7 @@ import type { GridLine } from '../timeline/grid'
 import { tickToX, type TimelineViewport } from '../timeline/viewport'
 
 interface Gesture {
+  editToken: number | null
   pointerId: number
   startX: number
   startY: number
@@ -24,6 +26,7 @@ interface MenuPosition {
   id: string
   x: number
   y: number
+  editToken: number | null
 }
 
 const HEIGHT = 54
@@ -45,11 +48,13 @@ function CapacityWarning({ diagnostic, anchorX, dispatch }: {
   </div>
 }
 
-export function ProjectileLane({ session, dispatch, viewport, lines }: {
+export function ProjectileLane({ session, dispatch, viewport, lines, project, editingLocked = false }: {
   session: EditorSession
   dispatch: Dispatch<EditorSessionAction>
   viewport: TimelineViewport
   lines: readonly GridLine[]
+  project?: ProjectSession
+  editingLocked?: boolean
 }) {
   const [gesture, setGesture] = useState<Gesture | null>(null)
   const [menu, setMenu] = useState<MenuPosition | null>(null)
@@ -57,6 +62,11 @@ export function ProjectileLane({ session, dispatch, viewport, lines }: {
   const [error, setError] = useState('')
   const svgRef = useRef<SVGSVGElement>(null)
   const menuRef = useRef<HTMLDivElement>(null)
+  const editingToken = useCallback(() => project ? project.editingToken() : editingLocked ? null : 0, [project, editingLocked])
+  const canEdit = useCallback((token: number | null) =>
+    project ? project.canCommitEditing(token) : token !== null && !editingLocked, [project, editingLocked])
+  const activeGesture = gesture && canEdit(gesture.editToken) ? gesture : null
+  const activeMenu = menu && canEdit(menu.editToken) ? menu : null
   const sessionRef = useRef(session)
   useEffect(() => { sessionRef.current = session }, [session])
   const diagnostics = useMemo(
@@ -65,14 +75,14 @@ export function ProjectileLane({ session, dispatch, viewport, lines }: {
   )
   const invalidIds = new Set(diagnostics.flatMap((item) => item.entityIds))
   const selected = new Set(session.selectedProjectileIds)
-  const delta = gesture?.moved && gesture.id
-    ? snapProjectileTick((gesture.currentX - gesture.startX) / viewport.pixelsPerTick)
+  const delta = activeGesture?.moved && activeGesture.id
+    ? snapProjectileTick((activeGesture.currentX - activeGesture.startX) / viewport.pixelsPerTick)
     : 0
-  const preview = gesture?.id && gesture.moved
-    ? moveProjectiles(session.projectiles, gesture.ids, delta, viewport.durationTicks)
+  const preview = activeGesture?.id && activeGesture.moved
+    ? moveProjectiles(session.projectiles, activeGesture.ids, delta, viewport.durationTicks)
     : null
   const shown = preview?.ok ? preview.projectiles : session.projectiles
-  const menuEvent = session.projectiles.find((event) => event.id === menu?.id)
+  const menuEvent = session.projectiles.find((event) => event.id === activeMenu?.id)
   const capacityDiagnostic = diagnostics.find((item) => item.code === 'PROJECTILE_CAPACITY')
   const otherDiagnostics = diagnostics.filter((item) => item.code !== 'PROJECTILE_CAPACITY')
   const firstCapacityEvent = capacityDiagnostic && session.projectiles
@@ -115,7 +125,9 @@ export function ProjectileLane({ session, dispatch, viewport, lines }: {
   }
 
   function openMenu(id: string, x: number, y: number) {
-    setMenu({ id, x, y })
+    const token = editingToken()
+    if (token === null) return
+    setMenu({ id, x, y, editToken: token })
   }
 
   function position(event: ReactPointerEvent<SVGElement>) {
@@ -125,19 +137,25 @@ export function ProjectileLane({ session, dispatch, viewport, lines }: {
 
   function pointerDown(event: ReactPointerEvent<SVGElement>, id: string | null) {
     if (event.button !== 0) return
+    const token = editingToken()
+    if (token === null) {
+      if (id) dispatch({ type: 'select-projectiles', ids: [id] })
+      return
+    }
     event.preventDefault()
     svgRef.current?.focus()
     const point = position(event)
     const ids = id ? (selected.has(id) ? session.selectedProjectileIds : [id]) : []
     svgRef.current?.setPointerCapture(event.pointerId)
     setGesture({
+      editToken: token,
       pointerId: event.pointerId, startX: point.x, startY: point.y,
       currentX: point.x, currentY: point.y, id, ids, shift: event.shiftKey, moved: false,
     })
   }
 
   function pointerMove(event: ReactPointerEvent<SVGSVGElement>) {
-    if (!gesture || event.pointerId !== gesture.pointerId) return
+    if (!gesture || !canEdit(gesture.editToken) || event.pointerId !== gesture.pointerId) return
     const point = position(event)
     setGesture({
       ...gesture, currentX: point.x, currentY: point.y,
@@ -151,6 +169,7 @@ export function ProjectileLane({ session, dispatch, viewport, lines }: {
     const moved = gesture.moved || Math.hypot(point.x - gesture.startX, point.y - gesture.startY) >= THRESHOLD
     setGesture(null)
     if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId)
+    if (!canEdit(gesture.editToken)) return
     if (gesture.id) {
       if (moved) {
         const bounds = event.currentTarget.getBoundingClientRect()
@@ -194,7 +213,7 @@ export function ProjectileLane({ session, dispatch, viewport, lines }: {
   }
 
   function applyProperty(property: { trajectory?: ProjectileTrajectory; speed?: ProjectileSpeed }) {
-    if (!menuEvent) return
+    if (!menuEvent || !activeMenu || !canEdit(activeMenu.editToken)) return
     const result = updateProjectile(session.projectiles, menuEvent.id, property)
     if (result.ok) dispatch({ type: 'set-projectiles', projectiles: result.projectiles, trajectory: property.trajectory })
   }
@@ -208,8 +227,11 @@ export function ProjectileLane({ session, dispatch, viewport, lines }: {
   }, [])
 
   const paste = useCallback(async () => {
+    const token = editingToken()
+    if (token === null) return
     try {
       const items = decodeProjectileClipboard(await readProjectileClipboard())
+      if (!canEdit(token)) return
       const current = sessionRef.current
       const ids = items.map(() => crypto.randomUUID())
       const result = pasteProjectiles(current.projectiles, items, ids, current.playheadTick, current.score.timing.durationTicks)
@@ -217,11 +239,11 @@ export function ProjectileLane({ session, dispatch, viewport, lines }: {
       dispatch({ type: 'set-projectiles', projectiles: result.projectiles, selection: ids })
       setError('')
     } catch (cause) { setError(cause instanceof Error ? cause.message : `Clipboard paste failed: ${String(cause)}`) }
-  }, [dispatch])
+  }, [dispatch, editingToken, canEdit])
 
   useEffect(() => {
     function handleClipboard(event: KeyboardEvent) {
-      if (event.defaultPrevented || menu || !(event.metaKey || event.ctrlKey)) return
+      if (event.defaultPrevented || activeMenu || !(event.metaKey || event.ctrlKey)) return
       const target = event.target
       if (target instanceof Element && (
         target.closest('.projectile-lane-wrapper') ||
@@ -237,20 +259,28 @@ export function ProjectileLane({ session, dispatch, viewport, lines }: {
     }
     window.addEventListener('keydown', handleClipboard)
     return () => window.removeEventListener('keydown', handleClipboard)
-  }, [copy, paste, menu])
+  }, [copy, paste, activeMenu])
 
   function keyDown(event: React.KeyboardEvent<HTMLElement>) {
     if (event.key === 'Escape') {
-      if (gesture) { setGesture(null); event.preventDefault() }
-      if (menu) { closeMenu(); event.preventDefault() }
-      if (!gesture && !menu && selected.size) {
+      if (activeGesture) { setGesture(null); event.preventDefault() }
+      if (activeMenu) { closeMenu(); event.preventDefault() }
+      if (!activeGesture && !activeMenu && selected.size) {
         dispatch({ type: 'select-projectiles', ids: [] })
         event.preventDefault()
       }
       return
     }
-    if (menu) { event.stopPropagation(); return }
+    if (activeMenu) { event.stopPropagation(); return }
     const command = event.metaKey || event.ctrlKey
+    if (editingToken() === null && (
+      (command && ['v', 'x', 'z'].includes(event.key.toLowerCase())) ||
+      ['Delete', 'Backspace', 'ArrowLeft', 'ArrowRight'].includes(event.key)
+    )) {
+      event.preventDefault()
+      event.stopPropagation()
+      return
+    }
     if (command && event.key.toLowerCase() === 'a') {
       event.preventDefault()
       dispatch({ type: 'select-projectiles', ids: session.projectiles.map((item) => item.id) })
@@ -278,7 +308,7 @@ export function ProjectileLane({ session, dispatch, viewport, lines }: {
   return (
     <div className="projectile-lane-wrapper" onKeyDown={keyDown}>
       <svg
-        ref={svgRef} className="track-lane track-lane-projectiles projectile-editor"
+        ref={svgRef} className={`track-lane track-lane-projectiles projectile-editor${editingLocked ? ' editing-locked' : ''}`}
         data-testid="track-projectiles" role="group" aria-label="Projectiles track"
         tabIndex={0} viewBox={`0 0 ${Math.max(viewport.viewportWidth, 1)} ${HEIGHT}`}
         preserveAspectRatio="none"
@@ -343,15 +373,15 @@ export function ProjectileLane({ session, dispatch, viewport, lines }: {
             </g>
           )
         })}
-        {gesture && !gesture.id && gesture.moved && <rect className="projectile-selection-rect" x={Math.min(gesture.startX, gesture.currentX)} y={Math.min(gesture.startY, gesture.currentY)} width={Math.abs(gesture.currentX - gesture.startX)} height={Math.abs(gesture.currentY - gesture.startY)} />}
+        {activeGesture && !activeGesture.id && activeGesture.moved && <rect className="projectile-selection-rect" x={Math.min(activeGesture.startX, activeGesture.currentX)} y={Math.min(activeGesture.startY, activeGesture.currentY)} width={Math.abs(activeGesture.currentX - activeGesture.startX)} height={Math.abs(activeGesture.currentY - activeGesture.startY)} />}
         <line x1={tickToX(session.playheadTick, viewport.scrollX, viewport.pixelsPerTick)} x2={tickToX(session.playheadTick, viewport.scrollX, viewport.pixelsPerTick)} y1="0" y2={HEIGHT} className="playhead-line" />
       </svg>
-      {menu && menuEvent && <>
+      {activeMenu && menuEvent && <>
         <div className="projectile-menu-dismiss-layer" data-testid="projectile-menu-dismiss-layer" aria-hidden="true"
           onClick={(event) => { event.stopPropagation(); setMenu(null) }}
           onContextMenu={(event) => { event.preventDefault(); event.stopPropagation(); setMenu(null) }}
           onWheel={(event) => event.stopPropagation()} />
-        <div ref={menuRef} className="projectile-context-menu" role="dialog" aria-label="Projectile settings" style={{ left: menu.x, top: menu.y }}>
+        <div ref={menuRef} className="projectile-context-menu" role="dialog" aria-label="Projectile settings" style={{ left: activeMenu.x, top: activeMenu.y }}>
           <strong>Trajectory</strong>
           <svg className="trajectory-radial" viewBox="0 0 160 160" role="group" aria-label="Trajectory">
             {DIRECTIONS.map((direction) => {

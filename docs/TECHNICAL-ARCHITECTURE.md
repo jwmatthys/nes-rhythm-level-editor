@@ -951,6 +951,28 @@ state.
 
 Stop returns to that position.
 
+### Playback editing lock
+
+The project session checks the bound transport's actual state at the mutation
+boundary: all states except stopped reject persistent editor actions and
+project saves or replacements. Transient playhead, selection, and preview
+Mute/Solo actions remain available. The workspace disables editing controls;
+native menu availability follows transport transitions, while project menu
+dispatch is guarded independently. The native Edit submenu is disabled during
+playback because predefined editing items cannot be individually disabled via
+the Tauri API.
+
+Playback cannot start during a pending application project operation or save.
+An editing generation invalidates asynchronous clipboard reads, projectile
+gestures, context menus, and pending project loads if playback starts before
+they finish, even if it has stopped again. Closing the window first stops
+playback and then follows the existing unsaved-change workflow.
+
+Playback-time scroll and zoom use a workspace-local view instead of the
+persisted project view. The transient view remains visible after Stop and is
+persisted only on a subsequent stopped-state navigation. Neither the lock nor
+this transient view is serialized or triggers recovery.
+
 ### 12.8 Master volume
 
 The playback controller owns one master `GainNode` per active AudioContext.
@@ -1789,15 +1811,15 @@ Implementation should proceed through independently verifiable phases.
 - Recent Projects and Project Information.
 - External project-file change detection is deferred beyond the initial release.
 
-### Phase 7: NES audio preview — Phase 7F implemented
+### Phase 7: NES audio preview — Phase 7G implemented
 
 - Phase 7A prototype: complete; see `experiments/jsnes-apu/`.
 - Phase 7B production audio compilation and scheduling: complete.
 - Phase 7C basic Play/Stop transport and UI integration: complete.
 
-Phase 7D active seeking, Phase 7E live Mute/Solo, and Phase 7F master volume are implemented.
-Pause/Resume, full editing locks, and cross-platform desktop
-audio acceptance remain deferred.
+Phase 7D active seeking, Phase 7E live Mute/Solo, Phase 7F master volume,
+and Phase 7G playback editing locks are implemented. Pause/Resume and
+cross-platform desktop audio acceptance remain deferred.
 
 ### Phase 8: JSON export
 

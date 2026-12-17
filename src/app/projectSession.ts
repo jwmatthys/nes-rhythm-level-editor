@@ -1,5 +1,6 @@
 import { deterministicStringify } from '../domain/serialization'
 import type { EditorProjectData } from '../domain/types'
+import type { PlaybackController } from '../audio/playbackController'
 import {
   createInitialEditorSession,
   editorSessionReducer,
@@ -102,6 +103,32 @@ export class ProjectSession {
   private state: ProjectSessionState
   private generation = 0
   private readonly listeners = new Set<() => void>()
+  private playback: PlaybackController | null = null
+  private playbackGeneration = 0
+
+  bindPlayback(playback: PlaybackController | null): void {
+    this.playback = playback
+  }
+
+  playbackStarting(): void {
+    this.playbackGeneration += 1
+  }
+
+  isEditingLocked(): boolean {
+    return this.playback !== null && this.playback.state !== 'stopped'
+  }
+
+  editingToken(): number | null {
+    return this.isEditingLocked() ? null : this.playbackGeneration
+  }
+
+  canCommitEditing(token: number | null): boolean {
+    return token !== null && !this.isEditingLocked() && token === this.playbackGeneration
+  }
+
+  stopPlayback(): void {
+    this.playback?.stop()
+  }
 
   constructor(session: EditorSession) {
     this.state = {
@@ -142,6 +169,9 @@ export class ProjectSession {
   }
 
   dispatch = (action: EditorSessionAction): void => {
+    if (this.isEditingLocked() && action.type !== 'set-playhead' &&
+      action.type !== 'select-projectiles' && action.type !== 'toggle-mute' &&
+      action.type !== 'toggle-solo') return
     const previous = this.state.session
     const session = editorSessionReducer(previous, action)
     if (session === previous) return
@@ -172,6 +202,9 @@ export class ProjectSession {
   }
 
   async save(path: string, files?: ProjectFileTransport): Promise<void> {
+    if (this.isEditingLocked()) {
+      throw new ProjectPersistenceError('invalid_request', 'Stop playback before saving the project.')
+    }
     if (this.state.saving) {
       throw new ProjectPersistenceError('invalid_request', 'A project save is already in progress.')
     }
@@ -193,8 +226,9 @@ export class ProjectSession {
   }
 
   private async replace(snapshot: ProjectContainer, path: string | null, revision: number, generation: number): Promise<void> {
+    const token = this.editingToken()
     const session = await restoreProjectSnapshot(snapshot)
-    if (this.state.saving || this.state.revision !== revision || this.generation !== generation) {
+    if (!this.canCommitEditing(token) || this.state.saving || this.state.revision !== revision || this.generation !== generation) {
       throw new ProjectPersistenceError('invalid_request', 'The active project changed while the replacement was loading.')
     }
     this.generation += 1
@@ -212,6 +246,7 @@ export class ProjectSession {
   }
 
   async restore(snapshot: ProjectContainer, path: string | null = null): Promise<void> {
+    if (this.isEditingLocked()) throw new ProjectPersistenceError('invalid_request', 'Stop playback before replacing the project.')
     if (this.state.saving) throw new ProjectPersistenceError('invalid_request', 'Cannot replace a project while saving.')
     const revision = this.state.revision
     const generation = this.generation
@@ -224,10 +259,13 @@ export class ProjectSession {
   }
 
   async load(path: string, files?: ProjectFileTransport): Promise<void> {
+    const token = this.editingToken()
+    if (token === null) throw new ProjectPersistenceError('invalid_request', 'Stop playback before replacing the project.')
     if (this.state.saving) throw new ProjectPersistenceError('invalid_request', 'Cannot replace a project while saving.')
     const revision = this.state.revision
     const generation = this.generation
     const snapshot = await loadProjectFile(path, files)
+    if (!this.canCommitEditing(token)) throw new ProjectPersistenceError('invalid_request', 'Playback started while the project was loading.')
     await this.replace(snapshot, path, revision, generation)
   }
 }

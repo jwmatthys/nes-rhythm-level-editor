@@ -179,9 +179,8 @@ Deferred:
 
 ## Phase 6 — Project Persistence
 
-Status: **complete**. Phases 7A through 7F are implemented. Pause/Resume,
-full playback editing locks, and cross-platform desktop audio
-acceptance remain.
+Status: **complete**. Phases 7A through 7G are implemented. Pause/Resume
+and cross-platform desktop audio acceptance remain.
 
 Completed subphases:
 
@@ -389,8 +388,8 @@ Verified locally:
 
 Remaining:
 
-- Phase 7D active seeking, Phase 7E Mute/Solo, and Phase 7F master volume are
-  implemented below. Pause/Resume and full playback editing locks remain deferred.
+- Phase 7D active seeking, Phase 7E Mute/Solo, Phase 7F master volume, and
+  Phase 7G editing locks are implemented below. Pause/Resume remains deferred.
 
 ## Phase 7D — Seeking During Playback
 
@@ -437,8 +436,7 @@ Verified locally:
 Remaining:
 
 - Cross-platform playback acceptance remains for CI and platform testing.
-- Phases 7E and 7F are implemented below. Pause/Resume and full playback
-  editing locks remain deferred.
+- Phases 7E through 7G are implemented below. Pause/Resume remains deferred.
 
 ## Phase 7E — Live Mute/Solo Integration
 
@@ -507,3 +505,29 @@ Verification:
   capture separately from the native keyboard-accessible range input.
   An isolated macOS build passed; native drag verification was blocked by
   the computer-use window-focus guard.
+
+## Phase 7G — Playback Editing Locks
+
+Status: implemented; desktop interaction verification remains.
+
+- The project session derives editing availability from transport state and
+  guards persistent actions, saves, and replacements. Pending gestures,
+  clipboard reads, and loads are invalidated when playback starts.
+- Editing controls and native project/Edit menus are disabled during playback;
+  menu dispatch is independently guarded. Project operations in progress prevent
+  playback starting, and window close stops playback before its normal
+  unsaved-change protection.
+- Seeking, Mute/Solo, master volume, inspection, and navigation remain
+  available. Playback-time scrolling and zoom use a transient view.
+
+Verification:
+
+- Typecheck, lint, the frontend test suite (305 tests), frontend build,
+  isolated JSNES tests (18), and Rust check passed.
+- An isolated macOS Apple Silicon application and DMG built with the existing
+  importer sidecar; the importer rebuild was skipped to preserve tracked build
+  intermediates. The app launched, but the file-picker focus guard prevented
+  opening a fixture and completing desktop interaction checks.
+- Browser preview showed editing controls disabled during playback and
+  available again after natural completion. Native menu behavior, desktop
+  listening, and other platforms remain unverified.

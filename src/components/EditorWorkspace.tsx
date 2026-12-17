@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { ProjectileLane } from './ProjectileLane'
 import { tickToMeasureBeat } from '../domain/musicalTiming'
 import type {
@@ -9,10 +9,11 @@ import type {
 } from '../domain/types'
 import {
   createInitialEditorSession,
-  editorSessionReducer,
+  type EditorSessionAction,
   isPartCompatibleWithChannel,
   partForChannel,
 } from '../app/editorSession'
+import { ProjectSession } from '../app/projectSession'
 import {
   buildTimelineGrid,
   type GridLine,
@@ -50,8 +51,10 @@ const TRACKS: readonly {
 
 interface EditorWorkspaceProps {
   score: NormalizedScore
+  projectSession?: ProjectSession
   browserFixture?: boolean
   onLoadAnother?: () => void
+  loading?: boolean
 }
 
 function partName(part: ImportedPart): string {
@@ -280,7 +283,7 @@ function TrackControls({
   label: string
   color?: string
   session: ReturnType<typeof createInitialEditorSession>
-  dispatch: React.Dispatch<Parameters<typeof editorSessionReducer>[1]>
+  dispatch: React.Dispatch<EditorSessionAction>
   parts: readonly ImportedPart[]
 }) {
   if (!channel) {
@@ -446,24 +449,26 @@ function TrackControls({
 }
 
 export function EditorWorkspace({
-  score,
+  score: initialScore,
+  projectSession,
   browserFixture = false,
   onLoadAnother,
+  loading = false,
 }: EditorWorkspaceProps) {
-  const [session, dispatch] = useReducer(
-    editorSessionReducer,
-    score,
-    createInitialEditorSession,
-  )
-  const [viewport, setViewport] = useState<TimelineViewport>({
-    scrollX: 0,
-    pixelsPerTick: 0.6,
-    viewportWidth: 0,
+  const [controller] = useState(() => projectSession ?? new ProjectSession(createInitialEditorSession(initialScore)))
+  const { session, generation } = useSyncExternalStore(controller.subscribe, controller.getSnapshot)
+  const score = session.score
+  const dispatch = controller.dispatch
+  const [viewportWidth, setViewportWidth] = useState(0)
+  const viewport: TimelineViewport = useMemo(() => ({
+    scrollX: session.view.horizontalScroll,
+    pixelsPerTick: session.view.zoom,
+    viewportWidth,
     durationTicks: score.timing.durationTicks,
-  })
+  }), [session.view, viewportWidth, score.timing.durationTicks])
   const timelineRef = useRef<HTMLDivElement>(null)
   const scrollbarRef = useRef<HTMLDivElement>(null)
-  const initialFitDone = useRef(false)
+  const initialFitDone = useRef(session.restoredView)
   const measureBoundaries = useMemo(
     () => buildTimelineGrid({
       scrollX: 0,
@@ -486,18 +491,24 @@ export function EditorWorkspace({
     if (!element) return
     const observer = new ResizeObserver((entries) => {
       const width = entries[0]?.contentRect.width ?? element.clientWidth
-      setViewport((current) => resizeViewport(current, width))
+      const current = controller.getSnapshot().session
+      let next = resizeViewport({
+        scrollX: current.view.horizontalScroll,
+        pixelsPerTick: current.view.zoom,
+        viewportWidth: width,
+        durationTicks: current.score.timing.durationTicks,
+      }, width)
+      if (width > 0 && !initialFitDone.current) {
+        initialFitDone.current = true
+        const scale = Math.max(10 / 48, width / defaultVisibleTicks)
+        next = zoomAroundAnchor({ ...next, scrollX: 0 }, scale, 0)
+      }
+      setViewportWidth(width)
+      dispatch({ type: 'set-view', zoom: next.pixelsPerTick, horizontalScroll: next.scrollX })
     })
     observer.observe(element)
     return () => observer.disconnect()
-  }, [])
-
-  useEffect(() => {
-    if (viewport.viewportWidth <= 0 || initialFitDone.current) return
-    initialFitDone.current = true
-    const scale = Math.max(10 / 48, viewport.viewportWidth / defaultVisibleTicks)
-    setViewport((current) => zoomAroundAnchor({ ...current, scrollX: 0 }, scale, 0))
-  }, [defaultVisibleTicks, viewport.viewportWidth])
+  }, [controller, defaultVisibleTicks, dispatch, generation])
 
   const gridLines = useMemo(
     () => buildTimelineGrid(viewport, score.timing.timeSignatures),
@@ -533,7 +544,18 @@ export function EditorWorkspace({
   }
 
   function zoomTo(requestedScale: number, anchorX: number) {
-    setViewport((current) => zoomAroundAnchor(current, requestedScale, anchorX))
+    updateViewport((current) => zoomAroundAnchor(current, requestedScale, anchorX))
+  }
+
+  function updateViewport(update: (current: TimelineViewport) => TimelineViewport) {
+    const current = controller.getSnapshot().session
+    const next = update({
+      scrollX: current.view.horizontalScroll,
+      pixelsPerTick: current.view.zoom,
+      viewportWidth,
+      durationTicks: current.score.timing.durationTicks,
+    })
+    dispatch({ type: 'set-view', zoom: next.pixelsPerTick, horizontalScroll: next.scrollX })
   }
 
   function zoomButton(factor: number) {
@@ -557,7 +579,7 @@ export function EditorWorkspace({
     const delta = Math.abs(event.deltaX) > Math.abs(event.deltaY)
       ? event.deltaX
       : event.deltaY
-    setViewport((current) => setScrollX(current, current.scrollX + delta))
+    updateViewport((current) => setScrollX(current, current.scrollX + delta))
   }
 
   return (
@@ -571,7 +593,7 @@ export function EditorWorkspace({
     }}>
       <header className="editor-toolbar">
         <div className="toolbar-brand">
-          <button type="button" className="back-button" onClick={onLoadAnother}>
+          <button type="button" className="back-button" onClick={onLoadAnother} disabled={loading}>
             ←
             <span className="sr-only">Return to welcome screen</span>
           </button>
@@ -608,7 +630,7 @@ export function EditorWorkspace({
           </button>
         </div>
         {onLoadAnother && (
-          <button type="button" className="secondary-button" onClick={onLoadAnother}>
+          <button type="button" className="secondary-button" onClick={onLoadAnother} disabled={loading}>
             New Project
           </button>
         )}
@@ -649,6 +671,7 @@ export function EditorWorkspace({
               position={position}
             />
             <ProjectileLane
+              key={generation}
               session={session}
               dispatch={dispatch}
               viewport={viewport}
@@ -686,7 +709,7 @@ export function EditorWorkspace({
                 const scrollableWidth = scrollbar.scrollWidth - scrollbar.clientWidth
                 if (scrollableWidth <= 0) return
                 const fraction = scrollbar.scrollLeft / scrollableWidth
-                setViewport((current) => setScrollX(current, fraction * Math.max(
+                updateViewport((current) => setScrollX(current, fraction * Math.max(
                   0, current.durationTicks * current.pixelsPerTick - current.viewportWidth,
                 )))
               }}
@@ -702,7 +725,7 @@ export function EditorWorkspace({
                   default: return
                 }
                 event.preventDefault()
-                setViewport((current) => setScrollX(current, position))
+                updateViewport((current) => setScrollX(current, position))
               }}
             >
               <div aria-hidden="true" style={{ width: `${scrollbarContentWidth}%`, height: 1 }} />

@@ -1,0 +1,178 @@
+import { describe, expect, it } from 'vitest'
+import preview from './fixtures/preview-score.json'
+import type { NormalizedScore, ProjectileEvent } from '../domain/types'
+import { createInitialEditorSession } from './editorSession'
+import { createProjectSnapshot, ProjectSession, restoreProjectSnapshot } from './projectSession'
+import type { ProjectFileTransport } from './projectPersistence'
+import { deserializeProjectContainer } from './projectContainer'
+
+const score = preview as NormalizedScore
+const projectile: ProjectileEvent = {
+  id: 'one', arrivalTick: 96, color: 'blue', trajectory: 4, speed: 2,
+}
+
+function create(kind: 'musicxml' | 'mxl' = 'musicxml') {
+  const bytes = new Uint8Array([0x50, 0x4b, 0, 0xff, 13, 10])
+  const session = new ProjectSession(createInitialEditorSession(score, { kind, bytes }))
+  return { session, bytes }
+}
+
+function memoryFiles() {
+  let bytes = new Uint8Array()
+  const files: ProjectFileTransport = {
+    async read() { return bytes.slice() },
+    async write(_path, data) { bytes = data.slice() },
+  }
+  return files
+}
+
+describe('project session integration', () => {
+  it.each(['musicxml', 'mxl'] as const)('captures and restores persistent data and %s bytes', async (kind) => {
+    const { session, bytes } = create(kind)
+    bytes[0] = 0
+    session.dispatch({ type: 'assign-part', channel: 'triangle', partId: 'P-extra' })
+    session.dispatch({ type: 'set-pulse-duty', channel: 'pulse1', duty: 25 })
+    session.dispatch({ type: 'set-tempo', tempo: 180 })
+    session.dispatch({ type: 'set-projectiles', projectiles: [projectile], selection: ['one'], trajectory: 4 })
+    session.dispatch({ type: 'set-metadata', metadata: { title: 'Title', composer: 'Composer', description: 'Notes' }, difficulty: 'hard' })
+    session.dispatch({ type: 'toggle-mute', channel: 'pulse1' })
+    session.dispatch({ type: 'toggle-solo', channel: 'pulse2' })
+    session.dispatch({ type: 'set-playhead', tick: 144 })
+    session.dispatch({ type: 'set-view', zoom: 2, horizontalScroll: 50 })
+    const snapshot = await createProjectSnapshot(session.getSnapshot().session)
+    expect(snapshot.source).toEqual({ kind, bytes: new Uint8Array([0x50, 0x4b, 0, 0xff, 13, 10]) })
+    expect(snapshot.project).toMatchObject({
+      tempo: 180, channels: { triangle: { assignedPartId: 'P-extra' }, pulse1: { duty: 25 } },
+      metadata: { title: 'Title', composer: 'Composer', description: 'Notes' }, difficulty: 'hard',
+      previewTracks: { pulse1: { muted: true }, pulse2: { solo: true } },
+      view: { playheadTick: 144, zoom: 2, horizontalScroll: 50 },
+      projectiles: [projectile],
+    })
+    const restored = await restoreProjectSnapshot(snapshot)
+    expect(restored.score).toEqual(score)
+    expect(restored.selectedProjectileIds).toEqual([])
+    expect(restored.undoStack).toEqual([])
+    expect(restored.redoStack).toEqual([])
+    expect(restored.lastTrajectory).toBe(1)
+    expect(await createProjectSnapshot(restored)).toEqual(snapshot)
+    snapshot.source.bytes[0] = 0
+    expect(restored.source?.bytes[0]).toBe(0x50)
+  })
+
+  it('rejects invalid snapshots and failed reads without replacing the session', async () => {
+    const { session } = create()
+    session.dispatch({ type: 'set-tempo', tempo: 180 })
+    const before = session.getSnapshot()
+    const snapshot = await createProjectSnapshot(before.session)
+    snapshot.project.tempo = 123
+    await expect(session.restore(snapshot, '/project.pwnme')).rejects.toMatchObject({ code: 'invalid_project' })
+    expect(session.getSnapshot()).toBe(before)
+    const files: ProjectFileTransport = {
+      async read() { throw new Error('inaccessible') },
+      async write() { throw new Error('unexpected') },
+    }
+    await expect(session.load('/missing.pwnme', files)).rejects.toThrow('inaccessible')
+    expect(session.getSnapshot()).toBe(before)
+  })
+
+  it('tracks persistent edits, undo/redo and non-undoable settings against saved content', async () => {
+    const { session } = create()
+    const files = memoryFiles()
+    expect(session.isDirty()).toBe(true)
+    await session.save('/a.pwnme', files)
+    expect(session.isDirty()).toBe(false)
+    const saved = session.getSnapshot().savedRevision
+    session.dispatch({ type: 'select-projectiles', ids: [] })
+    expect(session.getSnapshot().revision).toBe(saved)
+    session.dispatch({ type: 'set-tempo', tempo: 180 })
+    expect(session.isDirty()).toBe(true)
+    session.dispatch({ type: 'undo' })
+    expect(session.isDirty()).toBe(false)
+    expect(session.getSnapshot().revision).toBeGreaterThan(saved!)
+    session.dispatch({ type: 'redo' })
+    expect(session.isDirty()).toBe(true)
+    session.dispatch({ type: 'undo' })
+    session.dispatch({ type: 'toggle-mute', channel: 'pulse1' })
+    expect(session.isDirty()).toBe(true)
+    session.dispatch({ type: 'toggle-mute', channel: 'pulse1' })
+    expect(session.isDirty()).toBe(false)
+    session.dispatch({ type: 'set-view', zoom: 2, horizontalScroll: 50 })
+    expect(session.isDirty()).toBe(true)
+  })
+
+  it('marks only the captured revision saved when editing continues during an asynchronous save', async () => {
+    const { session } = create()
+    let release!: () => void
+    let started!: () => void
+    let written = new Uint8Array()
+    const begun = new Promise<void>((resolve) => { started = resolve })
+    const waiting = new Promise<void>((resolve) => { release = resolve })
+    const files: ProjectFileTransport = {
+      async read() { return written },
+      async write(_path, bytes) { written = bytes.slice(); started(); await waiting },
+    }
+    session.dispatch({ type: 'set-tempo', tempo: 180 })
+    const revision = session.getSnapshot().revision
+    const saving = session.save('/a.pwnme', files)
+    expect(session.getSnapshot().saving).toBe(true)
+    await begun
+    session.dispatch({ type: 'set-tempo', tempo: 210 })
+    await expect(session.save('/a.pwnme', files)).rejects.toMatchObject({ code: 'invalid_request' })
+    release()
+    await saving
+    expect((await deserializeProjectContainer(written)).project.tempo).toBe(180)
+    expect(session.getSnapshot()).toMatchObject({ savedRevision: revision, saving: false, path: '/a.pwnme' })
+    expect(session.isDirty()).toBe(true)
+    session.dispatch({ type: 'undo' })
+    expect(session.isDirty()).toBe(false)
+  })
+
+  it('preserves dirty state and path on failed saves', async () => {
+    const { session } = create()
+    const files = memoryFiles()
+    await session.save('/original.pwnme', files)
+    session.dispatch({ type: 'set-tempo', tempo: 180 })
+    const savedRevision = session.getSnapshot().savedRevision
+    const failing: ProjectFileTransport = {
+      async read() { throw new Error('unexpected') },
+      async write() { throw new Error('disk full') },
+    }
+    await expect(session.save('/other.pwnme', failing)).rejects.toThrow('disk full')
+    expect(session.getSnapshot()).toMatchObject({ saving: false, path: '/original.pwnme', savedRevision })
+    expect(session.isDirty()).toBe(true)
+  })
+
+  it('loads a fresh session without leaking selection or history', async () => {
+    const first = create().session
+    const second = create('mxl').session
+    const files = memoryFiles()
+    second.dispatch({ type: 'set-tempo', tempo: 210 })
+    await second.save('/second.pwnme', files)
+    first.dispatch({ type: 'set-projectiles', projectiles: [projectile], selection: ['one'] })
+    await first.load('/second.pwnme', files)
+    expect(first.getSnapshot().session).toMatchObject({
+      tempo: 210, source: { kind: 'mxl' }, selectedProjectileIds: [], undoStack: [], redoStack: [],
+    })
+    expect(first.getSnapshot().path).toBe('/second.pwnme')
+    expect(first.isDirty()).toBe(false)
+  })
+
+  it('does not replace edits made while a project is loading', async () => {
+    const source = create().session
+    const files = memoryFiles()
+    await source.save('/source.pwnme', files)
+    let release!: () => void
+    const waiting = new Promise<void>((resolve) => { release = resolve })
+    const slow: ProjectFileTransport = {
+      async read(path) { await waiting; return files.read(path) },
+      async write() { throw new Error('unexpected') },
+    }
+    const target = create().session
+    const loading = target.load('/source.pwnme', slow)
+    target.dispatch({ type: 'set-tempo', tempo: 180 })
+    release()
+    await expect(loading).rejects.toMatchObject({ code: 'invalid_request' })
+    expect(target.getSnapshot().session.tempo).toBe(180)
+    expect(target.isDirty()).toBe(true)
+  })
+})

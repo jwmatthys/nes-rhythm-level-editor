@@ -49,12 +49,11 @@ without modifying the underlying notes.
 The application supports:
 
 - A welcome screen.
-- One project per editor window.
-- Multiple simultaneously open project windows.
+- One active project in a single editor window.
 - A separate playable NES preview window.
 - Modal dialogs for project information, import errors, and settings.
 
-Each project window maintains independent:
+The active editor session maintains:
 
 - Project data.
 - Undo/redo history.
@@ -63,8 +62,6 @@ Each project window maintains independent:
 - Projectile selection.
 - Zoom and scroll position.
 - Autosave state.
-
-Only one project window may produce editor-preview audio at a time.
 
 ### 2.2 Main editor layout
 
@@ -128,7 +125,7 @@ Recent projects display:
 - Project filename or location.
 - Last opened date.
 
-Selecting a recent project opens it in an editor window.
+Selecting a recent project opens it in the editor window.
 
 Missing or inaccessible projects produce a clear error.
 
@@ -138,8 +135,9 @@ The recent-project list must not silently remove or overwrite project files.
 
 The welcome screen remains accessible through the File menu.
 
-Opening another project creates another editor window rather than
-replacing the currently open project.
+Opening or creating another project replaces the active session only after
+unsaved changes have been safely handled. A failed or cancelled operation
+leaves the active project intact.
 
 ---
 
@@ -962,7 +960,8 @@ The complete paste, including replacements, is one undoable operation.
 
 ### 13.5 Cross-project clipboard
 
-Projectiles may be copied between project windows.
+Projectiles may be copied between projects, including after replacing the
+active session. Simultaneous project windows are not required.
 
 The destination project applies its own:
 
@@ -1249,19 +1248,9 @@ The moving playhead indicates their scheduled arrival times.
 
 ---
 
-## 18. Exclusive Multi-Window Audio
+## 18. Editor Audio Session
 
-Only one editor project may play audio at a time.
-
-Starting playback in one window:
-
-1. Stops playback in any other project window.
-2. Returns the stopped window's playhead to its saved starting position.
-3. Starts playback in the newly active window.
-
-Paused playback does not prevent another window from playing.
-
-Each window retains its own:
+The single active editor session retains its own:
 
 - Master volume.
 - Mute and Solo states.
@@ -1269,6 +1258,8 @@ Each window retains its own:
 - Timeline view.
 
 Playable NES previews are separate from this editor audio system.
+Cross-window audio coordination is deferred with multi-window project
+management.
 
 ---
 
@@ -1305,6 +1296,9 @@ Difficulty values:
 Difficulty is informational only.
 
 It is independent of the NES game's Easy/Normal/Hard timing windows.
+
+New imports start with title `Untitled`, composer `Unknown`, and difficulty
+`easy`; these placeholders can be changed through Project Information.
 
 ### 19.3 Window title
 
@@ -1637,17 +1631,10 @@ A failed rebuild must not destroy the last successful preview.
 
 ---
 
-## 26. Multi-Window Project Management
+## 26. Single-Project Session
 
-### 26.1 One project per window
-
-Each composition opens in its own application window.
-
-Multiple project windows may remain open simultaneously.
-
-### 26.2 Independent state
-
-Each window maintains independent:
+The editor holds one active project at a time. Replacing it requires safely
+handling unsaved changes; the new session starts with its own:
 
 - Project data.
 - Autosave.
@@ -1658,17 +1645,10 @@ Each window maintains independent:
 - Projectile selection.
 - Playback position.
 
-### 26.3 Shared services
-
-The application coordinates:
-
-- Exclusive audio playback.
-- System clipboard.
-- Recent-project history.
-- Global preferences.
-- Configured NES repository locations.
-
-Closing one project window must not close unrelated projects.
+System clipboard, recent-project history, preferences, and configured NES
+repository locations remain available across sessions. Multi-window project
+management is deferred; the separate playable NES preview window remains in
+scope.
 
 ---
 
@@ -1783,7 +1763,6 @@ The initial editor includes:
 - NES Music export.
 - NES Rhythm Game Level export.
 - Playable NES preview.
-- Multi-window support.
 
 ---
 
@@ -1792,6 +1771,7 @@ The initial editor includes:
 The following are outside the initial editor scope:
 
 - MusicXML reimport.
+- Multi-window project management and cross-window audio coordination.
 - Editing imported musical notes.
 - Musical FX.
 - Arpeggios.
@@ -1873,7 +1853,7 @@ could eventually support them.
 - Seeking reconstructs sustained notes.
 - Stop returns to the saved playback start.
 - Playback ends cleanly.
-- Only one project window plays audio at a time.
+- Replacing the active project stops its editor audio.
 
 ### 33.7 Persistence
 
@@ -1881,6 +1861,7 @@ could eventually support them.
 - Autosave preserves edits.
 - Save As creates an independent project.
 - Undo/redo works across editing operations.
+- Opening or creating another project handles unsaved changes before replacement.
 
 ### 33.8 Export
 

@@ -1,4 +1,6 @@
 import { Command } from '@tauri-apps/plugin-shell'
+import { invoke } from '@tauri-apps/api/core'
+import type { ProjectContainer } from '../app/projectContainer'
 import { validateNormalizedScore } from '../domain/validation'
 import type {
   NormalizedScore,
@@ -131,5 +133,23 @@ export async function importMusicXml(
             : 'The MusicXML importer could not be started.',
       }],
     }
+  }
+}
+
+export async function importMusicXmlWithSource(path: string): Promise<{
+  result: ImportMusicXmlResult
+  source: ProjectContainer['source']
+}> {
+  const kind = path.toLowerCase().endsWith('.mxl') ? 'mxl' : 'musicxml'
+  const buffer = await invoke<ArrayBuffer>('read_import_source', { path })
+  if (!(buffer instanceof ArrayBuffer)) throw new Error('Native source read returned a non-binary response.')
+  const bytes = new Uint8Array(buffer)
+  const stagedPath = await invoke<string>('stage_import_source', bytes, {
+    headers: { 'source-kind': kind },
+  })
+  try {
+    return { result: await importMusicXml(stagedPath), source: { kind, bytes } }
+  } finally {
+    await invoke<void>('release_import_source', { path: stagedPath })
   }
 }

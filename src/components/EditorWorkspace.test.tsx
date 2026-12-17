@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import previewScore from '../app/fixtures/preview-score.json'
 import type { NormalizedScore } from '../domain/types'
 import { EditorWorkspace } from './EditorWorkspace'
+import { createInitialEditorSession } from '../app/editorSession'
+import { createProjectSnapshot, ProjectSession } from '../app/projectSession'
 
 class TestResizeObserver implements ResizeObserver {
   private readonly callback: ResizeObserverCallback
@@ -26,6 +28,52 @@ vi.stubGlobal('ResizeObserver', TestResizeObserver)
 afterEach(cleanup)
 
 describe('EditorWorkspace', () => {
+  it('restores persisted view settings and updates the active session while navigating', async () => {
+    const score = previewScore as NormalizedScore
+    const original = new ProjectSession(createInitialEditorSession(score, {
+      kind: 'musicxml', bytes: new Uint8Array([1, 2, 3]),
+    }))
+    original.dispatch({ type: 'set-view', zoom: 2, horizontalScroll: 50 })
+    const snapshot = await createProjectSnapshot(original.getSnapshot().session)
+    const restored = new ProjectSession(createInitialEditorSession(score))
+    await restored.restore(snapshot, '/project.pwnme')
+    render(<EditorWorkspace score={score} projectSession={restored} />)
+    expect(restored.getSnapshot().session.view).toEqual({ zoom: 2, horizontalScroll: 50 })
+    expect(restored.isDirty()).toBe(false)
+    fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }))
+    expect(restored.getSnapshot().session.view.zoom).toBeCloseTo(2.4)
+    expect(restored.isDirty()).toBe(true)
+    await act(async () => { await restored.restore(snapshot, '/project.pwnme') })
+    expect(restored.getSnapshot().session.view).toEqual({ zoom: 2, horizontalScroll: 50 })
+    expect(restored.isDirty()).toBe(false)
+  })
+
+  it('recalculates projectile warnings and resets dismissed transient UI on restoration', async () => {
+    const score = previewScore as NormalizedScore
+    const controller = new ProjectSession(createInitialEditorSession(score, {
+      kind: 'musicxml', bytes: new Uint8Array([1]),
+    }))
+    const clean = await createProjectSnapshot(controller.getSnapshot().session)
+    controller.dispatch({
+      type: 'set-projectiles',
+      projectiles: Array.from({ length: 9 }, (_, index) => ({
+        id: `p${index}`, arrivalTick: index * 48, color: 'red', trajectory: 1, speed: 1,
+      })),
+    })
+    const conflicted = await createProjectSnapshot(controller.getSnapshot().session)
+    await controller.restore(clean, '/clean.pwnme')
+    render(<EditorWorkspace score={score} projectSession={controller} />)
+    expect(screen.queryByText(/Too many simultaneous projectiles/)).toBeNull()
+    await act(async () => { await controller.restore(conflicted, '/conflicted.pwnme') })
+    expect(screen.getByText(/Too many simultaneous projectiles/)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Close projectile capacity warning' }))
+    expect(screen.queryByText(/Too many simultaneous projectiles/)).toBeNull()
+    await act(async () => { await controller.restore(conflicted, '/conflicted.pwnme') })
+    expect(screen.getByText(/Too many simultaneous projectiles/)).toBeTruthy()
+    await act(async () => { await controller.restore(clean, '/clean.pwnme') })
+    expect(screen.queryByText(/Too many simultaneous projectiles/)).toBeNull()
+  })
+
   it('renders five tracks in the specified order', () => {
     render(
       <EditorWorkspace

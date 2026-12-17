@@ -1,11 +1,11 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { isTauri } from '@tauri-apps/api/core'
-import { open } from '@tauri-apps/plugin-dialog'
+import { ask, open } from '@tauri-apps/plugin-dialog'
 import previewScoreData from './app/fixtures/preview-score.json'
 import { createSessionFromBrowserFixture, createSessionFromImport } from './app/importFlow'
-import type { EditorSession } from './app/editorSession'
+import { ProjectSession } from './app/projectSession'
 import { EditorWorkspace } from './components/EditorWorkspace'
-import { importMusicXml, type ImporterDiagnostic } from './importer/musicXmlImporter'
+import { importMusicXmlWithSource, type ImporterDiagnostic } from './importer/musicXmlImporter'
 import type { NormalizedScore } from './domain/types'
 import { APPLICATION_DESCRIPTION, APPLICATION_NAME } from './app/application'
 import './App.css'
@@ -24,14 +24,24 @@ function formatDiagnostic(diagnostic: ImporterDiagnostic): string {
 }
 
 function App() {
-  const [session, setSession] = useState<EditorSession | null>(null)
+  const [session, setSession] = useState<ProjectSession | null>(null)
   const [sessionVersion, setSessionVersion] = useState(0)
   const [busy, setBusy] = useState(false)
+  const importing = useRef(false)
   const [diagnostics, setDiagnostics] = useState<readonly ImporterDiagnostic[]>([])
   const desktop = isTauri()
   const browserFixtureEnabled = import.meta.env.DEV && !desktop
 
+  function saveInProgress(): boolean {
+    if (!session?.getSnapshot().saving) return false
+    setDiagnostics([{ code: 'SAVE_IN_PROGRESS', severity: 'error', message: 'Wait for the current project save to finish before replacing it.' }])
+    return true
+  }
+
   async function importFromNativeDialog() {
+    if (importing.current) return
+    importing.current = true
+    setBusy(true)
     setDiagnostics([])
     let path: string | null
     try {
@@ -42,7 +52,11 @@ function App() {
           extensions: ['musicxml', 'xml', 'mxl'],
         }],
       })
-      if (typeof selected !== 'string') return
+      if (typeof selected !== 'string') {
+        importing.current = false
+        setBusy(false)
+        return
+      }
       path = selected
     } catch (error) {
       setDiagnostics([{
@@ -52,15 +66,24 @@ function App() {
           ? error.message
           : 'The native file picker could not be opened.',
       }])
+      importing.current = false
+      setBusy(false)
       return
     }
 
-    setBusy(true)
     try {
-      const result = await importMusicXml(path)
-      const nextSession = createSessionFromImport(result)
+      const { result, source } = await importMusicXmlWithSource(path)
+      const nextSession = createSessionFromImport(result, source)
       if (nextSession) {
-        setSession(nextSession)
+        if (saveInProgress()) return
+        if (session?.isDirty() && !await ask('Discard unsaved changes and replace the current project?', {
+          title: 'Unsaved changes',
+          kind: 'warning',
+          okLabel: 'Discard',
+          cancelLabel: 'Cancel',
+        })) return
+        if (saveInProgress()) return
+        setSession(new ProjectSession(nextSession))
         setSessionVersion((version) => version + 1)
         setDiagnostics([])
       } else if (!result.success) {
@@ -72,7 +95,12 @@ function App() {
           message: 'Imported score failed domain validation.',
         }])
       }
+    } catch (error) {
+      const message = typeof error === 'object' && error !== null && 'message' in error &&
+        typeof error.message === 'string' ? error.message : String(error)
+      setDiagnostics([{ code: 'IMPORT_SESSION_ERROR', severity: 'error', message }])
     } finally {
+      importing.current = false
       setBusy(false)
     }
   }
@@ -90,7 +118,7 @@ function App() {
       return
     }
     setDiagnostics([])
-    setSession(result)
+    setSession(new ProjectSession(result))
     setSessionVersion((version) => version + 1)
   }
 
@@ -99,9 +127,11 @@ function App() {
       <>
         <EditorWorkspace
           key={sessionVersion}
-          score={session.score}
+          score={session.getSnapshot().session.score}
+          projectSession={session}
           browserFixture={!desktop}
           onLoadAnother={desktop ? importFromNativeDialog : undefined}
+          loading={busy}
         />
         {diagnostics.length > 0 && (
           <div className="import-error-overlay" role="alert">

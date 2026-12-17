@@ -2,22 +2,33 @@ import { automaticChannelAssignments } from '../domain/validation'
 import { isValidTempo } from '../domain/musicalTiming'
 import type {
   ChannelId,
+  CompositionMetadata,
+  EditorViewState,
   ImportedPart,
+  LevelDifficulty,
   NESChannelConfiguration,
   NormalizedScore,
   ProjectileEvent,
   ProjectileTrajectory,
   TrackPreviewState,
 } from '../domain/types'
+import type { ProjectContainer } from './projectContainer'
 
 interface ProjectSnapshot {
   tempo: number
   channels: NESChannelConfiguration
   projectiles: readonly ProjectileEvent[]
+  metadata: CompositionMetadata
+  difficulty: LevelDifficulty
 }
 
 export interface EditorSession {
   score: NormalizedScore
+  source: ProjectContainer['source'] | null
+  metadata: CompositionMetadata
+  difficulty: LevelDifficulty
+  view: Omit<EditorViewState, 'playheadTick'>
+  restoredView: boolean
   tempo: number
   channels: NESChannelConfiguration
   previewTracks: Readonly<Record<ChannelId, TrackPreviewState>>
@@ -40,6 +51,8 @@ export type EditorSessionAction =
   | { type: 'toggle-solo'; channel: ChannelId }
   | { type: 'set-tempo'; tempo: number }
   | { type: 'set-playhead'; tick: number }
+  | { type: 'set-view'; zoom: number; horizontalScroll: number }
+  | { type: 'set-metadata'; metadata: CompositionMetadata; difficulty: LevelDifficulty }
   | { type: 'set-projectiles'; projectiles: readonly ProjectileEvent[]; selection?: readonly string[]; trajectory?: ProjectileTrajectory }
   | { type: 'select-projectiles'; ids: readonly string[] }
   | { type: 'undo' }
@@ -56,11 +69,19 @@ function defaultPreviewTracks(): Readonly<Record<ChannelId, TrackPreviewState>> 
   }
 }
 
-export function createInitialEditorSession(score: NormalizedScore): EditorSession {
+export function createInitialEditorSession(
+  score: NormalizedScore,
+  source: ProjectContainer['source'] | null = null,
+): EditorSession {
   const assignments = automaticChannelAssignments(score.parts)
   const assigned = new Map(assignments.map(({ channelId, partId }) => [channelId, partId]))
   return {
     score,
+    source: source && { kind: source.kind, bytes: source.bytes.slice() },
+    metadata: { title: 'Untitled', composer: 'Unknown' },
+    difficulty: 'easy',
+    view: { zoom: 0.6, horizontalScroll: 0 },
+    restoredView: false,
     tempo: score.timing.bpm,
     channels: {
       pulse1: { duty: 50, volume: 12, assignedPartId: assigned.get('pulse1') ?? null },
@@ -184,6 +205,13 @@ function reduceSession(
           Math.min(state.score.timing.durationTicks, Math.round(action.tick)),
         ),
       }
+    case 'set-view':
+      return Number.isFinite(action.zoom) && action.zoom > 0 &&
+        Number.isFinite(action.horizontalScroll) && action.horizontalScroll >= 0
+        ? { ...state, view: { zoom: action.zoom, horizontalScroll: action.horizontalScroll } }
+        : state
+    case 'set-metadata':
+      return { ...state, metadata: { ...action.metadata }, difficulty: action.difficulty }
     case 'set-projectiles':
       return {
         ...state,
@@ -202,7 +230,13 @@ function reduceSession(
 }
 
 function snapshot(state: EditorSession): ProjectSnapshot {
-  return { tempo: state.tempo, channels: state.channels, projectiles: state.projectiles }
+  return {
+    tempo: state.tempo,
+    channels: state.channels,
+    projectiles: state.projectiles,
+    metadata: state.metadata,
+    difficulty: state.difficulty,
+  }
 }
 
 export function editorSessionReducer(state: EditorSession, action: EditorSessionAction): EditorSession {
@@ -221,7 +255,8 @@ export function editorSessionReducer(state: EditorSession, action: EditorSession
   }
   const next = reduceSession(state, action)
   if (action.type === 'toggle-mute' || action.type === 'toggle-solo' ||
-    action.type === 'set-playhead' || action.type === 'select-projectiles') return next
+    action.type === 'set-playhead' || action.type === 'set-view' ||
+    action.type === 'select-projectiles') return next
   if (JSON.stringify(snapshot(state)) === JSON.stringify(snapshot(next))) return next
   return { ...next, undoStack: [...state.undoStack, snapshot(state)].slice(-100), redoStack: [] }
 }

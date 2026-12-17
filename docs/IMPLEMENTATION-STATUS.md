@@ -187,23 +187,40 @@ Implemented so far:
   original MusicXML or MXL byte preservation.
 - A typed project-file service and native, scope-checked binary read/write
   commands. Writes use same-directory temporary files and atomic replacement;
-  Unix directory synchronization failures are reported separately after
-  replacement. The service is not connected to the editor or file dialogs.
+  Unix directory synchronization failures are reported separately after replacement.
 - Container tests covering round trips, integrity and malformed archives.
+- Phase 6B session integration connects the active editor state and view to
+  the existing project container and file service without Save/Open commands.
+  Restores validate before replacement and reset selection and history.
+- Import reads the dialog-authorized source once, stages those exact bytes for
+  the sidecar, and retains them in the project session. Imported projects use
+  `Untitled`, `Unknown`, and `easy` as initial metadata placeholders.
+- Revision and saved-content tracking handles undo/redo, view and preview
+  settings, failed saves, and edits made while a save is in flight. Paths are
+  held outside the serialized project. Starting another import prompts before
+  discarding an unsaved session.
+- The initial release has one active project in one editor window;
+  multi-window project management and cross-window audio coordination are
+  deferred. The separate Phase 9 playable preview window remains planned.
 
 Verified locally:
 
-- TypeScript checking, lint, 120 Vitest tests, the frontend build, and the Rust
-  check passed.
-- Eight native filesystem and mocked-Tauri IPC tests passed on macOS, covering
-  scoped access, binary transfer, replacement, and failed-write cleanup.
-- The macOS Apple Silicon Tauri application and DMG built successfully.
-- The service has not been exercised through a desktop UI. Windows and Linux
-  filesystem and replacement behavior remain unverified.
+- TypeScript checking, lint, 134 Vitest tests, and the frontend build passed.
+- Eleven Rust tests and `cargo check` passed on macOS, including native
+  filesystem and mocked-Tauri IPC tests for scoped source reads, temporary
+  staging, binary transfer, replacement, and failed-write cleanup.
+- The macOS Apple Silicon Tauri application and DMG built successfully; the
+  packaged importer also parsed a MusicXML fixture in a direct process test.
+- The new import and confirmation flow has not been exercised interactively
+  in the desktop app. Windows and Linux behavior remains unverified.
 
-Remaining work includes editor integration, Save and Open dialogs, external
-change detection, autosave and recovery, metadata, recent projects, and
-multi-window coordination and verification.
+Remaining Phase 6 work includes Save and Open commands and dialogs, external
+change detection, autosave and recovery, metadata editing, and recent projects.
+Browser fixtures have no original source and cannot be saved as projects.
+An interrupted process may leave an import staging file in the temporary
+directory; crash cleanup is not implemented. Concurrent writers and external
+file changes are not detected. Windows replacement and directory durability
+remain subject to the limitations described in the architecture.
 
 MusicXML reimport is explicitly deferred beyond Phase 6 and the initial
 release. The previously added standalone reconciliation helper remains

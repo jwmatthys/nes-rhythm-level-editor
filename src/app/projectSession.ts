@@ -1,0 +1,205 @@
+import { deterministicStringify } from '../domain/serialization'
+import type { EditorProjectData } from '../domain/types'
+import {
+  createInitialEditorSession,
+  editorSessionReducer,
+  type EditorSession,
+  type EditorSessionAction,
+} from './editorSession'
+import {
+  deserializeProjectContainer,
+  serializeProjectContainer,
+  type ProjectContainer,
+} from './projectContainer'
+import { assertProjectData } from './projectData'
+import {
+  loadProjectFile,
+  ProjectPersistenceError,
+  saveProjectFile,
+  type ProjectFileTransport,
+} from './projectPersistence'
+
+function projectData(session: EditorSession): EditorProjectData {
+  return {
+    score: session.score,
+    tempo: session.tempo,
+    channels: session.channels,
+    projectiles: session.projectiles,
+    metadata: session.metadata,
+    difficulty: session.difficulty,
+    previewTracks: session.previewTracks,
+    view: { ...session.view, playheadTick: session.playheadTick },
+  }
+}
+
+function fingerprint(session: EditorSession): string {
+  return deterministicStringify({
+    tempo: session.tempo,
+    channels: session.channels,
+    projectiles: session.projectiles,
+    metadata: session.metadata,
+    difficulty: session.difficulty,
+    previewTracks: session.previewTracks,
+    view: { ...session.view, playheadTick: session.playheadTick },
+  })
+}
+
+export async function createProjectSnapshot(session: EditorSession): Promise<ProjectContainer> {
+  if (!session.source) throw new Error('The original MusicXML source is unavailable.')
+  const project = structuredClone(projectData(session))
+  const source = { kind: session.source.kind, bytes: session.source.bytes.slice() }
+  assertProjectData(project)
+  return deserializeProjectContainer(await serializeProjectContainer({ project, source }))
+}
+
+export async function restoreProjectSnapshot(snapshot: ProjectContainer): Promise<EditorSession> {
+  const project = structuredClone(snapshot.project)
+  const source = { kind: snapshot.source.kind, bytes: snapshot.source.bytes.slice() }
+  const validated = await deserializeProjectContainer(await serializeProjectContainer({ project, source }))
+  const data = validated.project
+  return {
+    ...createInitialEditorSession(data.score, validated.source),
+    tempo: data.tempo,
+    channels: data.channels,
+    projectiles: data.projectiles,
+    metadata: data.metadata,
+    difficulty: data.difficulty,
+    previewTracks: data.previewTracks,
+    playheadTick: data.view.playheadTick,
+    view: { zoom: data.view.zoom, horizontalScroll: data.view.horizontalScroll },
+    restoredView: true,
+  }
+}
+
+export interface ProjectSessionState {
+  session: EditorSession
+  revision: number
+  savedRevision: number | null
+  savedFingerprint: string | null
+  path: string | null
+  saving: boolean
+  generation: number
+}
+
+export class ProjectSession {
+  private state: ProjectSessionState
+  private generation = 0
+  private readonly listeners = new Set<() => void>()
+
+  constructor(session: EditorSession) {
+    this.state = {
+      session,
+      revision: 0,
+      savedRevision: null,
+      savedFingerprint: null,
+      path: null,
+      saving: false,
+      generation: 0,
+    }
+  }
+
+  getSnapshot = (): ProjectSessionState => this.state
+
+  subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener)
+    return () => this.listeners.delete(listener)
+  }
+
+  private update(state: ProjectSessionState): void {
+    this.state = state
+    this.listeners.forEach((listener) => listener())
+  }
+
+  isDirty(): boolean {
+    return this.state.savedFingerprint === null ||
+      fingerprint(this.state.session) !== this.state.savedFingerprint
+  }
+
+  dispatch = (action: EditorSessionAction): void => {
+    const previous = this.state.session
+    const session = editorSessionReducer(previous, action)
+    if (session === previous) return
+    let changed: boolean
+    switch (action.type) {
+      case 'select-projectiles':
+        changed = false
+        break
+      case 'set-playhead':
+        changed = previous.playheadTick !== session.playheadTick
+        break
+      case 'set-view':
+        changed = previous.view.zoom !== session.view.zoom ||
+          previous.view.horizontalScroll !== session.view.horizontalScroll
+        break
+      case 'toggle-mute':
+      case 'toggle-solo':
+        changed = previous.previewTracks[action.channel] !== session.previewTracks[action.channel]
+        break
+      default:
+        changed = fingerprint(previous) !== fingerprint(session)
+    }
+    this.update({
+      ...this.state,
+      session,
+      revision: this.state.revision + (changed ? 1 : 0),
+    })
+  }
+
+  async save(path: string, files?: ProjectFileTransport): Promise<void> {
+    if (this.state.saving) {
+      throw new ProjectPersistenceError('invalid_request', 'A project save is already in progress.')
+    }
+    const { session, revision } = this.state
+    const savedFingerprint = fingerprint(session)
+    this.update({ ...this.state, saving: true })
+    try {
+      let snapshot: ProjectContainer
+      try {
+        snapshot = await createProjectSnapshot(session)
+      } catch (error) {
+        throw new ProjectPersistenceError('invalid_project', error instanceof Error ? error.message : String(error))
+      }
+      await saveProjectFile(path, snapshot, files)
+      this.update({ ...this.state, savedRevision: revision, savedFingerprint, path })
+    } finally {
+      this.update({ ...this.state, saving: false })
+    }
+  }
+
+  private async replace(snapshot: ProjectContainer, path: string | null, revision: number, generation: number): Promise<void> {
+    const session = await restoreProjectSnapshot(snapshot)
+    if (this.state.saving || this.state.revision !== revision || this.generation !== generation) {
+      throw new ProjectPersistenceError('invalid_request', 'The active project changed while the replacement was loading.')
+    }
+    this.generation += 1
+    this.update({
+      session,
+      revision: 0,
+      savedRevision: path === null ? null : 0,
+      savedFingerprint: path === null ? null : fingerprint(session),
+      path,
+      saving: false,
+      generation: this.generation,
+    })
+  }
+
+  async restore(snapshot: ProjectContainer, path: string | null = null): Promise<void> {
+    if (this.state.saving) throw new ProjectPersistenceError('invalid_request', 'Cannot replace a project while saving.')
+    const revision = this.state.revision
+    const generation = this.generation
+    try {
+      await this.replace(snapshot, path, revision, generation)
+    } catch (error) {
+      if (error instanceof ProjectPersistenceError) throw error
+      throw new ProjectPersistenceError('invalid_project', error instanceof Error ? error.message : String(error))
+    }
+  }
+
+  async load(path: string, files?: ProjectFileTransport): Promise<void> {
+    if (this.state.saving) throw new ProjectPersistenceError('invalid_request', 'Cannot replace a project while saving.')
+    const revision = this.state.revision
+    const generation = this.generation
+    const snapshot = await loadProjectFile(path, files)
+    await this.replace(snapshot, path, revision, generation)
+  }
+}

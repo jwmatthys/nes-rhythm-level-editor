@@ -137,7 +137,6 @@ Responsibilities:
 - Process management.
 - Bundled importer execution.
 - Clipboard integration.
-- Multi-window coordination.
 - Application packaging.
 
 Use Rust for native application services.
@@ -326,7 +325,6 @@ Responsibilities:
 - Importer invocation.
 - Native dialogs.
 - Application preferences.
-- Multi-window coordination.
 - Preview build management.
 
 ---
@@ -603,7 +601,8 @@ bounds permit.
 
 Button zoom uses the playhead or viewport center.
 
-Zoom must not modify project data.
+Zoom is a persisted editor view setting; it must not modify musical or
+gameplay data.
 
 ### 8.7 Scrolling
 
@@ -710,7 +709,8 @@ The following count as one transaction:
 
 ### 10.3 History
 
-Maintain separate undo histories for each project window.
+Maintain an undo history for the active project; replacing the project starts
+a fresh history.
 
 Autosave must not clear undo history.
 
@@ -906,15 +906,11 @@ Mute and Solo affect preview playback only.
 
 They must not alter exported music.
 
-### 12.10 Cross-window ownership
+### 12.10 Session ownership
 
-Implement an application-wide audio-session coordinator.
-
-Starting playback in one project stops playback in other windows.
-
-Use Tauri application events or equivalent native coordination.
-
-Prevent stale windows from continuing audio after ownership changes.
+Editor audio belongs to the single active project session. Replacing that
+session stops its playback. Cross-window ownership is deferred with
+multi-window project management.
 
 ### 12.11 Audio verification
 
@@ -931,7 +927,7 @@ Test:
 - Seeking.
 - Pause/resume.
 - Stop.
-- Cross-window exclusivity.
+- Playback cleanup when replacing the active project.
 
 Compare generated samples and register behavior against the compiled
 NES ROM where practical.
@@ -985,7 +981,18 @@ The typed project-file service serializes and validates a complete container
 before invoking the native write command, and validates bytes returned by the
 native read command before exposing a project. The native commands transport
 opaque bytes; callers must use the typed service rather than invoking them
-directly. The service does not change editor state.
+directly. The project session connects that service to the editor without
+exposing Save/Open commands yet. Original input is read once through a scoped
+native command, staged in a temporary file for the importer, and retained as
+bytes in the session; the importer and container therefore use the same
+snapshot. The temporary file is released after import.
+
+Persistent data and editor view settings are captured in the existing
+container. Selection, undo/redo history, and interaction state are transient.
+Restoration validates the entire snapshot before replacing the session and
+starts a fresh history. The session tracks revisions and saved content;
+an asynchronous save marks only its captured revision as persisted. File paths
+remain outside the container.
 
 ### 13.3 Atomic saving
 
@@ -994,8 +1001,7 @@ by Tauri's filesystem scope, including paths selected by the native dialog.
 No general filesystem plugin commands or static filesystem paths are granted
 to the frontend, and dropped paths are not automatically scoped. The existing
 dialog can authorize a selected directory, so its scope may include files
-within that directory. Filesystem scope is application-wide; per-window
-ownership is not yet implemented.
+within that directory. Filesystem scope is application-wide.
 
 The native writer creates a unique temporary file in the destination
 directory, writes and synchronizes its contents, then uses `tempfile`'s
@@ -1035,14 +1041,11 @@ Recovery must distinguish:
 
 Never silently overwrite a newer valid project.
 
-### 13.6 Multiple windows
+### 13.6 Single-project ownership
 
-Each project window maintains its own persistence state.
-
-Concurrent writes to the same project file must be coordinated.
-
-The application should prevent two windows from independently
-overwriting the same project without conflict handling.
+The active session owns its persistence state. Replacing it requires safely
+handling unsaved changes. Multi-window coordination and concurrent-writer
+conflict handling are deferred.
 
 ---
 
@@ -1226,36 +1229,15 @@ Do not mix global preferences with exported level data.
 
 ---
 
-## 18. Multi-Window Architecture
+## 18. Single-Project Architecture
 
-### 18.1 Window identity
+The editor window owns one active project session. Replacing or closing it
+must stop its audio, safely handle unsaved changes and pending saves, and
+release native resources. Clipboard, preferences, recent projects, and preview
+process management are application-wide services.
 
-Each project window has a unique identifier.
-
-### 18.2 Project ownership
-
-Each window owns one project editing session.
-
-### 18.3 Shared services
-
-Application-wide services include:
-
-- Audio ownership.
-- Clipboard.
-- Preferences.
-- Recent projects.
-- Preview process management.
-
-### 18.4 Cleanup
-
-Closing a project window must:
-
-- Stop its audio.
-- Complete or safely cancel pending saves.
-- Release native resources.
-- Close associated temporary services where appropriate.
-
-It must not affect unrelated project windows.
+Multi-window project management and cross-window audio coordination are
+deferred. The separate Phase 9 playable NES preview window remains in scope.
 
 ---
 
@@ -1345,7 +1327,7 @@ Verify:
 - Project saving.
 - Audio initialization.
 - Clipboard.
-- Multiple windows.
+- The single editor window and the separate playable preview window.
 - Installer startup.
 
 ---
@@ -1591,7 +1573,6 @@ Implementation should proceed through independently verifiable phases.
 - Implement autosave.
 - Implement crash recovery.
 - Implement project metadata and recent projects.
-- Implement multi-window project management.
 
 ### Phase 7: NES audio preview
 
@@ -1600,7 +1581,6 @@ Implementation should proceed through independently verifiable phases.
 - Implement seeking.
 - Implement Mute and Solo.
 - Implement master volume.
-- Implement cross-window audio ownership.
 
 ### Phase 8: JSON export
 
@@ -1669,6 +1649,7 @@ The following are outside the initial architecture implementation:
 - NES cartridge mapper management.
 - Automatic orchestration.
 - Music notation editing.
+- Multi-window project management and cross-window audio coordination.
 - Cloud synchronization.
 - Online project sharing.
 
@@ -1687,7 +1668,7 @@ Before implementing the corresponding subsystem, verify:
 4. Seeking into sustained NES notes.
 5. Hardware noise-envelope support and preview parity.
 6. Exact projectile validation parity with the game compiler.
-7. Tauri multi-window audio coordination.
+7. Audio ownership when deferred multi-window support is considered.
 8. Isolated ROM builds using the configured game repository.
 9. Cross-platform installer behavior.
 10. Compatibility of future bank-switched NES games with the exported

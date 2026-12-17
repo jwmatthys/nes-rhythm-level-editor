@@ -21,7 +21,7 @@ persistence, export, and NES preview are deferred.
 
 ```sh
 npm ci
-python3 -m pip install -r importer/requirements.txt
+python3 -m pip install -r importer/requirements.txt   # Windows: py -3 -m pip install -r importer/requirements.txt
 npm run importer:build
 npm run dev
 npm run tauri:dev

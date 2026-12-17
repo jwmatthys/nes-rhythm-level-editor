@@ -615,6 +615,9 @@ Mute and Solo states are saved in the editable project.
 
 They are excluded from exported NES music and game levels.
 
+Phase 7B does not migrate or connect these persisted settings to playback;
+that integration remains deferred to Phase 7C.
+
 ---
 
 ## 9. Projectile Track
@@ -1153,6 +1156,18 @@ The display must account for changing meters.
 ---
 
 ## 17. Editor Audio Playback
+
+### Phase 7B implementation boundary
+
+Phase 7B implements the production audio compiler, JSNES APU adapter,
+continuous PCM generator, and bounded Web Audio scheduler. It does not add
+user-facing playback controls or integrate audio with the playhead.
+
+The requirements below describe the intended completed editor behavior.
+Play/Pause, Stop, seek reconstruction, playhead movement, master volume,
+Mute/Solo playback integration, and audio-session persistence migration
+remain deferred to Phase 7C. The Phase 7B scheduler starts at the beginning
+of a composition and has no pause or seek operation.
 
 ### 17.1 Audio engine
 

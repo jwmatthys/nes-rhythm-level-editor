@@ -837,9 +837,16 @@ Define an audio engine interface supporting:
 
 The UI must not depend directly on JSNES internals.
 
+Phase 7B provides the production compilation, PCM generation, JSNES adapter,
+and Web Audio scheduling layers. It does not yet expose the complete transport
+facade described above; UI integration and transport behavior remain Phase 7C.
+
 ### 12.3 APU emulation
 
-Evaluate reusing the JSNES APU implementation.
+Use the pinned JSNES 3.1.0 APU implementation without loading a ROM or
+executing CPU instructions. The adapter isolates and guards the private
+JSNES APU/CPU surface it requires; upgrading JSNES requires revalidating this
+boundary and its audio tests.
 
 The integration must reproduce:
 
@@ -853,9 +860,16 @@ The integration must reproduce:
 Do not substitute generic oscillator synthesis while claiming
 hardware-authentic playback.
 
+Channel gating is applied to individual channel samples before JSNES's
+nonlinear mixer. JSNES noise output may remain latched after channel disable;
+gating suppresses that output without changing emulated channel state.
+
 ### 12.4 Audio scheduling
 
-Convert normalized musical events into a playback schedule.
+Convert normalized notes to absolute NTSC frames using the domain's checked
+tick-to-frame conversion. Translate the compiled events to APU register
+batches, then advance the APU continuously across PCM blocks without resetting
+between blocks.
 
 The preview must use the same musical timing and channel semantics as
 the exported NES music.
@@ -864,13 +878,20 @@ Avoid accumulated timing drift.
 
 ### 12.5 Audio output
 
-Use Web Audio for playback.
+Phase 7B uses bounded, contiguous `AudioBufferSourceNode` buffers. The default
+buffer size is three NTSC frames, with a 150 ms queue target and a 200 ms
+maximum. Buffer start times derive from cumulative sample counts, not rounded
+frame durations. Sample-rate mismatch, queue overflow, context suspension or
+closure, and missed scheduling deadlines are reported as explicit errors.
 
-Prefer AudioWorklet-based output where supported.
+An AudioWorklet backend is not part of Phase 7B.
 
 Keep audio generation independent of React rendering frequency.
 
 ### 12.6 Seeking
+
+Seeking is not implemented in Phase 7B. PCM generation begins at frame zero;
+reconstructing channel state for a playhead seek remains deferred to Phase 7C.
 
 Seeking must reconstruct active channel state.
 
@@ -883,6 +904,10 @@ When playback begins inside a sustained note:
 Do not wait until the next note onset.
 
 ### 12.7 Playback state
+
+The Phase 7B scheduler tracks its own idle, running, completed, cancelled,
+failed, and disposed lifecycle. This is resource/scheduling state, not the
+user-facing stopped/playing/paused transport.
 
 Maintain:
 
@@ -900,11 +925,16 @@ Apply master volume after APU mixing.
 
 Master volume is preview-only.
 
+Master-volume control is not exposed by the Phase 7B engine.
+
 ### 12.9 Mute and Solo
 
 Mute and Solo affect preview playback only.
 
 They must not alter exported music.
+
+The APU adapter supports pre-mixer per-channel gating, but Phase 7B does not
+connect the editor's Mute/Solo controls or persisted settings to playback.
 
 ### 12.10 Session ownership
 
@@ -934,6 +964,11 @@ NES ROM where practical.
 
 Do not assume that correct event timestamps guarantee identical
 audible latency.
+
+Phase 7B verifies event compilation, register translation, sample-rate and
+long-run sample timing, block continuity, channel gating, and scheduler
+lifecycle with automated tests. Transport, seek, pause/resume, and native
+desktop audio acceptance remain outstanding.
 
 ---
 
@@ -1691,13 +1726,14 @@ Implementation should proceed through independently verifiable phases.
 - Recent Projects and Project Information.
 - External project-file change detection is deferred beyond the initial release.
 
-### Phase 7: NES audio preview — next
+### Phase 7: NES audio preview — in progress
 
-- Integrate NES APU emulation.
-- Implement playback transport.
-- Implement seeking.
-- Implement Mute and Solo.
-- Implement master volume.
+- Phase 7A prototype: complete; see `experiments/jsnes-apu/`.
+- Phase 7B production audio compilation and scheduling: complete.
+- Phase 7C transport and UI integration: next.
+
+Phase 7C remains responsible for playback transport, seeking, UI-connected
+Mute/Solo, master volume, and project-session ownership.
 
 ### Phase 8: JSON export
 

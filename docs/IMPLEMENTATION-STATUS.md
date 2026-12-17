@@ -179,8 +179,8 @@ Deferred:
 
 ## Phase 6 — Project Persistence
 
-Status: **complete**. Phase 7 — NES audio preview is the next implementation
-phase.
+Status: **complete**. Phase 7A and 7B are complete; Phase 7C transport and UI
+integration is the next implementation phase.
 
 Completed subphases:
 
@@ -317,3 +317,33 @@ Windows and Linux interaction remain unverified.
 MusicXML reimport is explicitly deferred beyond Phase 6 and the initial
 release. The previously added standalone reconciliation helper remains
 unintegrated. The container retains the original source for future use.
+
+## Phase 7B — Production Audio Compilation and Scheduling
+
+Status: **complete**. This subphase implements the audio engine foundation
+without UI or transport integration.
+
+Implemented:
+
+- Pinned JSNES 3.1.0 adapter that initializes without a ROM or CPU execution,
+  advances the NTSC APU by absolute frame time, captures continuous PCM, and
+  gates channels before nonlinear mixing.
+- Deterministic conversion from validated normalized notes to absolute NES
+  frame events and APU register batches, including retriggers, noise bursts,
+  collisions, timer-range checks, and structured diagnostics.
+- Continuous stereo PCM generation across frame-aligned blocks, with reset
+  and disposal support.
+- Injected Web Audio scheduling with contiguous sample-count timing, bounded
+  rolling buffers, lifecycle cleanup, cancellation, and explicit underrun,
+  context-state, and audio-graph errors.
+- Focused compiler, PCM, and scheduler tests.
+
+Not included:
+
+- Play/Pause/Stop controls, playhead movement, seeking, or mid-note state
+  reconstruction.
+- UI connection for Mute/Solo, master volume, or project-session ownership.
+- Changes to persisted preview settings or project format.
+- AudioWorklet output or native desktop acceptance testing.
+
+These are deferred to Phase 7C. Existing saved preview settings are unchanged.

@@ -998,6 +998,12 @@ snapshot. The temporary file is released after import.
 
 Persistent data and editor view settings are captured in the existing
 container. Selection, undo/redo history, and interaction state are transient.
+The Project Information dialog keeps a local draft and dispatches one
+`set-metadata` action on valid submission. Metadata and difficulty use the
+existing project snapshot and undo stack; no container version change is
+required. The editor limits submitted title and composer to 200 UTF-16 code
+units each and description to 4,000 without changing the container reader's
+existing acceptance of older data.
 Restoration validates the entire snapshot before replacing the session and
 starts a fresh history. The session tracks revisions and saved content;
 an asynchronous save marks only its captured revision as persisted. File paths
@@ -1671,7 +1677,7 @@ Implementation should proceed through independently verifiable phases.
 - Implement Save and Save As.
 - Implement autosave.
 - Implement crash recovery.
-- Implement project metadata.
+- Decide whether to implement external project-file change detection.
 
 ### Phase 7: NES audio preview
 

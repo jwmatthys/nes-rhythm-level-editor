@@ -56,6 +56,9 @@ interface EditorWorkspaceProps {
   projectSession?: ProjectSession
   browserFixture?: boolean
   showProjectStatus?: boolean
+  informationOpen?: boolean
+  informationDisabled?: boolean
+  onProjectInformation?: () => void
 }
 
 function partName(part: ImportedPart): string {
@@ -454,6 +457,9 @@ export function EditorWorkspace({
   projectSession,
   browserFixture = false,
   showProjectStatus = false,
+  informationOpen = false,
+  informationDisabled = false,
+  onProjectInformation,
 }: EditorWorkspaceProps) {
   const [controller] = useState(() => projectSession ?? new ProjectSession(createInitialEditorSession(initialScore)))
   const { session, generation, path, saving } = useSyncExternalStore(controller.subscribe, controller.getSnapshot)
@@ -596,7 +602,7 @@ export function EditorWorkspace({
   }
 
   return (
-    <main className="editor-shell" onKeyDown={(event) => {
+    <main className="editor-shell" inert={informationOpen} onKeyDown={(event) => {
       const target = event.target
       if (target instanceof HTMLElement && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))) return
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'z') {
@@ -607,7 +613,9 @@ export function EditorWorkspace({
       <header className="editor-toolbar">
         <div className="toolbar-brand">
           <div>
-            <strong>{session.metadata.title}{dirty ? ' *' : ''}</strong>
+            <button type="button" className="project-title-button" data-project-title title="Edit project information" disabled={informationDisabled} onClick={onProjectInformation}>
+              <strong>{session.metadata.title}{dirty ? ' *' : ''}</strong>
+            </button>
             {showProjectStatus && (
               <span className="project-file-status" aria-live="polite">
                 {saving ? 'Saving…' : `${path ? path.split(/[\\/]/).pop() : 'Unsaved project'}${dirty && path ? ' · Modified' : ''}`}

@@ -39,7 +39,7 @@ pub fn run() {
             app.exit(0);
           }
         }
-        action @ ("project-new" | "project-open" | "project-save" | "project-save-as" | "project-welcome") => {
+        action @ ("project-new" | "project-open" | "project-save" | "project-save-as" | "project-welcome" | "project-information") => {
           if let Err(error) = app.emit_to("main", "project-menu-action", action) {
             log::error!("could not deliver project menu action: {error}");
           }
@@ -103,6 +103,7 @@ pub fn run() {
         &PredefinedMenuItem::separator(app)?,
         &MenuItem::with_id(app, "project-save", "Save", true, Some("CmdOrCtrl+S"))?,
         &MenuItem::with_id(app, "project-save-as", "Save As...", true, Some("CmdOrCtrl+Shift+S"))?,
+        &MenuItem::with_id(app, "project-information", "Project Information...", true, None::<&str>)?,
         &PredefinedMenuItem::separator(app)?,
         &MenuItem::with_id(app, "project-welcome", "Welcome Screen", true, None::<&str>)?,
         &PredefinedMenuItem::close_window(app, None)?,

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { message, open, save } from '@tauri-apps/plugin-dialog'
 import preview from './app/fixtures/preview-score.json'
@@ -157,6 +157,101 @@ async function firstSave(path = '/first.pwnme') {
   await waitFor(() => expect(files.has(path)).toBe(true))
   await waitFor(() => expect(screen.getByText(path.split('/').pop()!)).toBeTruthy())
 }
+
+describe('project information', () => {
+  it('validates, commits one undoable change, and preserves metadata through Save As and reopen', async () => {
+    await importProject()
+    await firstSave()
+    const original = await deserializeProjectContainer(files.get('/first.pwnme')!)
+    chooseMenuAction('project-information')
+    const dialog = screen.getByRole('dialog', { name: 'Project Information' })
+    const title = within(dialog).getByLabelText('Title') as HTMLInputElement
+    const composer = within(dialog).getByLabelText('Composer/Author') as HTMLInputElement
+    expect(title.value).toBe('Untitled')
+    expect(composer.value).toBe('Unknown')
+    expect(document.activeElement).toBe(title)
+    fireEvent.change(title, { target: { value: '   ' } })
+    fireEvent.change(composer, { target: { value: ' ' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save Changes' }))
+    expect(within(dialog).getByText('Enter a title.')).toBeTruthy()
+    expect(within(dialog).getByText('Enter a composer or author.')).toBeTruthy()
+    expect(document.title).toBe('Untitled | NES Music Level Editor')
+    fireEvent.change(title, { target: { value: 'x'.repeat(201) } })
+    fireEvent.change(within(dialog).getByLabelText('Description'), { target: { value: 'x'.repeat(4001) } })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save Changes' }))
+    expect(within(dialog).getByText('Use at most 200 characters.')).toBeTruthy()
+    expect(within(dialog).getByText('Use at most 4000 characters.')).toBeTruthy()
+    fireEvent.change(title, { target: { value: '  Fugue — 水  ' } })
+    fireEvent.change(composer, { target: { value: '  J. Bach  ' } })
+    fireEvent.change(within(dialog).getByLabelText('Level Difficulty'), { target: { value: 'extreme' } })
+    fireEvent.change(within(dialog).getByLabelText('Description'), { target: { value: 'Notes\nSecond line' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save Changes' }))
+    expect(screen.queryByRole('dialog', { name: 'Project Information' })).toBeNull()
+    expect(document.title).toBe('Fugue — 水 * | NES Music Level Editor')
+    await waitFor(() => expect(mocks.setTitle).toHaveBeenLastCalledWith('Fugue — 水 * | NES Music Level Editor'))
+    fireEvent.keyDown(screen.getByRole('main'), { key: 'z', metaKey: true })
+    expect(document.title).toBe('Untitled | NES Music Level Editor')
+    fireEvent.keyDown(screen.getByRole('main'), { key: 'z', metaKey: true, shiftKey: true })
+    expect(document.title).toBe('Fugue — 水 * | NES Music Level Editor')
+    vi.mocked(save).mockResolvedValueOnce('/metadata.pwnme')
+    chooseFileAction('Save As')
+    await waitFor(() => expect(files.has('/metadata.pwnme')).toBe(true))
+    const saved = await deserializeProjectContainer(files.get('/metadata.pwnme')!)
+    expect(saved.project).toMatchObject({
+      metadata: { title: 'Fugue — 水', composer: 'J. Bach', description: 'Notes\nSecond line' },
+      difficulty: 'extreme',
+    })
+    expect(saved.projectId).toBe(original.projectId)
+    expect(saved.source.bytes).toEqual(original.source.bytes)
+    vi.mocked(open).mockResolvedValueOnce('/first.pwnme')
+    chooseFileAction('Open Project')
+    await waitFor(() => expect(document.title).toBe('Untitled | NES Music Level Editor'))
+    await waitFor(() => expect((screen.getByRole('button', { name: 'Untitled' }) as HTMLButtonElement).disabled).toBe(false))
+    vi.mocked(open).mockResolvedValueOnce('/metadata.pwnme')
+    chooseFileAction('Open Project')
+    await waitFor(() => expect(document.title).toBe('Fugue — 水 | NES Music Level Editor'))
+    await waitFor(() => expect((screen.getByRole('button', { name: 'Fugue — 水' }) as HTMLButtonElement).disabled).toBe(false))
+    fireEvent.click(screen.getByRole('button', { name: 'Fugue — 水' }))
+    expect((screen.getByLabelText('Composer/Author') as HTMLInputElement).value).toBe('J. Bach')
+    expect((screen.getByLabelText('Level Difficulty') as HTMLSelectElement).value).toBe('extreme')
+    expect((screen.getByLabelText('Description') as HTMLTextAreaElement).value).toBe('Notes\nSecond line')
+  })
+
+  it('keeps drafts local, handles Escape, cancel and unchanged saves, and traps focus', async () => {
+    await importProject()
+    await firstSave()
+    fireEvent.click(screen.getByRole('button', { name: 'Untitled' }))
+    let dialog = screen.getByRole('dialog', { name: 'Project Information' })
+    const first = within(dialog).getByRole('button', { name: 'Close Project Information' })
+    const last = within(dialog).getByRole('button', { name: 'Save Changes' })
+    last.focus()
+    fireEvent.keyDown(last, { key: 'Tab' })
+    expect(document.activeElement).toBe(first)
+    fireEvent.keyDown(first, { key: 'Tab', shiftKey: true })
+    expect(document.activeElement).toBe(last)
+    fireEvent.change(within(dialog).getByLabelText('Title'), { target: { value: 'Draft' } })
+    fireEvent.keyDown(dialog, { key: 'Escape' })
+    expect(document.title).toBe('Untitled | NES Music Level Editor')
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Untitled' })))
+    fireEvent.click(screen.getByRole('button', { name: 'Untitled' }))
+    dialog = screen.getByRole('dialog', { name: 'Project Information' })
+    expect((within(dialog).getByLabelText('Title') as HTMLInputElement).value).toBe('Untitled')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save Changes' }))
+    expect(document.title).toBe('Untitled | NES Music Level Editor')
+    fireEvent.keyDown(screen.getByRole('main'), { key: 'z', metaKey: true })
+    expect(document.title).toBe('Untitled | NES Music Level Editor')
+    fireEvent.click(screen.getByRole('button', { name: 'Untitled' }))
+    dialog = screen.getByRole('dialog', { name: 'Project Information' })
+    fireEvent.change(within(dialog).getByLabelText('Title'), { target: { value: 'Discard me' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    expect(document.title).toBe('Untitled | NES Music Level Editor')
+    fireEvent.click(screen.getByRole('button', { name: 'Untitled' }))
+    dialog = screen.getByRole('dialog', { name: 'Project Information' })
+    fireEvent.change(within(dialog).getByLabelText('Title'), { target: { value: 'Close draft' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Close Project Information' }))
+    expect(document.title).toBe('Untitled | NES Music Level Editor')
+  })
+})
 
 describe('startup recovery', () => {
   it('restores a dirty project and requires Save As before retiring its snapshot', async () => {

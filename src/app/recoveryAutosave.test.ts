@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import preview from './fixtures/preview-score.json'
 import { createInitialEditorSession } from './editorSession'
-import { createProjectSnapshot, ProjectSession } from './projectSession'
+import { createProjectSnapshot, ProjectSession, restoreProjectSnapshot } from './projectSession'
+import { deserializeProjectContainer } from './projectContainer'
 import { RecoveryAutosave } from './recoveryAutosave'
 import type { RecoveryMetadata, RecoveryTransport } from './recoveryStorage'
 import type { NormalizedScore } from '../domain/types'
@@ -25,6 +26,31 @@ function setup() {
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks() })
 
 describe('recovery autosave scheduling', () => {
+  it('autosaves metadata after the debounce without changing saved status or identity', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    const { session, transport } = setup()
+    const original = session.getSnapshot()
+    await session.restore(await createProjectSnapshot(original.session, original.projectId), '/saved.pwnme')
+    let bytes: Uint8Array | undefined
+    let complete!: () => void
+    const written = new Promise<void>((resolve) => { complete = resolve })
+    transport.write = async (_metadata, _expected, data) => { bytes = data.slice(); complete() }
+    const autosave = new RecoveryAutosave(session, vi.fn(), transport)
+    session.dispatch({ type: 'set-metadata', metadata: { title: 'Recovered', composer: 'Author', description: 'Notes' }, difficulty: 'intermediate' })
+    await vi.advanceTimersByTimeAsync(29_999)
+    expect(bytes).toBeUndefined()
+    await vi.advanceTimersByTimeAsync(1)
+    await written
+    const snapshot = await deserializeProjectContainer(bytes!)
+    const restored = await restoreProjectSnapshot(snapshot)
+    expect(restored).toMatchObject({ metadata: { title: 'Recovered', composer: 'Author', description: 'Notes' }, difficulty: 'intermediate' })
+    expect(snapshot.projectId).toBe(original.projectId)
+    expect(snapshot.source.bytes).toEqual(original.session.source?.bytes)
+    expect(session.isDirty()).toBe(true)
+    expect(session.getSnapshot().path).toBe('/saved.pwnme')
+    await autosave.stop()
+  })
+
   it('does not autosave transient changes in a clean project', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
     const { session, writes, transport } = setup()

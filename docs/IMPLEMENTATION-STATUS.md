@@ -226,8 +226,8 @@ Verified locally:
   system shutdown paths, has not been performed.
 - Windows and Linux behavior remains unverified.
 
-Remaining Phase 6 work includes external change detection and metadata editing.
-Overall Phase 6 remains **in progress**.
+Overall Phase 6 remains **in progress**, pending an explicit decision about
+external project-file change detection.
 
 Phase 6D — Autosave and Crash Recovery: **implemented**. Version 2 project
 containers carry a stable UUID across Save, Save As, and reopening. Version 1
@@ -279,6 +279,20 @@ An isolated macOS application verified native menu updates, ordering, restart
 persistence, reopening an entry, and clearing the list without deleting the two
 test project files. Native missing-file and unsaved-change acceptance were not
 completed; Windows and Linux remain unverified.
+
+Phase 6F — Project Information: **complete**. The native File menu and
+composition title open a modal metadata editor. Valid submissions trim required
+names and apply all fields as one undoable change; unchanged or cancelled
+drafts do not change the project. Metadata uses the existing persistence and
+autosave paths, and the window title follows the composition and dirty state.
+The dialog's editing limits are documented in the functional specification.
+
+Type checking, lint, 182 frontend tests, the frontend build, 25 Rust tests,
+`cargo check`, and the macOS Tauri application and DMG build passed. An
+isolated macOS app imported a MusicXML fixture and opened the dialog from the
+native menu with the expected initial values and focus. Desktop-control
+authorization was interrupted before the remaining native acceptance steps;
+Windows and Linux interaction remain unverified.
 
 MusicXML reimport is explicitly deferred beyond Phase 6 and the initial
 release. The previously added standalone reconciliation helper remains

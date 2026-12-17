@@ -1295,6 +1295,16 @@ Difficulty is informational only.
 
 It is independent of the NES game's Easy/Normal/Hard timing windows.
 
+Title and composer must contain non-whitespace text; leading and trailing
+whitespace is trimmed on submission. The dialog limits each to 200 UTF-16 code
+units and the optional description to 4,000. Existing longer values remain
+readable but must be shortened before submitting the dialog. Validation
+errors are shown inline.
+
+Save Changes applies all fields as one undoable edit. Cancel, Escape, and the
+close control discard the draft; an unchanged submission creates no edit.
+Metadata changes participate in the normal dirty tracking and autosave.
+
 New imports start with title `Untitled`, composer `Unknown`, and difficulty
 `easy`; these placeholders can be changed through Project Information.
 

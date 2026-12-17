@@ -43,7 +43,8 @@
 
 button,
 input,
-select {
+select,
+textarea {
   font: inherit;
 }
 
@@ -56,6 +57,7 @@ input[type='range'] {
 button:focus-visible,
 select:focus-visible,
 input:focus-visible,
+textarea:focus-visible,
 svg[tabindex='0']:focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
@@ -237,6 +239,85 @@ button:disabled {
 
 .toolbar-brand strong {
   font-size: 0.85rem;
+}
+
+.project-title-button {
+  align-self: flex-start;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  text-decoration: underline;
+  text-decoration-color: var(--line-strong);
+  text-underline-offset: 3px;
+}
+
+.project-info-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  display: grid;
+  place-items: center;
+  padding: 1rem;
+  background: rgb(0 0 0 / 48%);
+}
+
+.project-info-dialog {
+  width: min(100%, 480px);
+  max-height: calc(100vh - 2rem);
+  overflow: auto;
+  padding: 1.25rem;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  color: var(--ink);
+  background: var(--surface);
+}
+
+.project-info-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.project-info-heading h1 {
+  margin: 0;
+  font-size: 1.15rem;
+}
+
+.project-info-dialog form {
+  display: grid;
+  gap: 0.35rem;
+  margin-top: 1rem;
+}
+
+.project-info-dialog label {
+  margin-top: 0.5rem;
+  font-size: 0.85rem;
+  font-weight: 650;
+}
+
+.project-info-dialog input,
+.project-info-dialog select,
+.project-info-dialog textarea {
+  width: 100%;
+  padding: 0.45rem;
+  border: 1px solid var(--line-strong);
+  border-radius: 5px;
+  color: var(--ink);
+  background: var(--surface);
+}
+
+.field-error {
+  color: var(--solo-accent);
+  font-size: 0.8rem;
+}
+
+.project-info-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  margin-top: 1rem;
 }
 
 .project-file-status {

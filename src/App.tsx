@@ -13,6 +13,7 @@ import { RecoveryAutosave, type ProtectedRecovery } from './app/recoveryAutosave
 import { nativeRecoveryTransport, readRecovery, type RecoveryCandidate } from './app/recoveryStorage'
 import { projectErrorMessage, projectFilename } from './app/projectWorkflow'
 import { EditorWorkspace } from './components/EditorWorkspace'
+import { ProjectInformation } from './components/ProjectInformation'
 import { importMusicXmlWithSource, type ImporterDiagnostic } from './importer/musicXmlImporter'
 import type { NormalizedScore } from './domain/types'
 import { APPLICATION_DESCRIPTION, APPLICATION_NAME } from './app/application'
@@ -46,6 +47,7 @@ function App() {
   const sessionRef = useRef<ProjectSession | null>(null)
   const [sessionVersion, setSessionVersion] = useState(0)
   const [busy, setBusy] = useState(false)
+  const [informationOpen, setInformationOpen] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [recoveryWarning, setRecoveryWarning] = useState<string | null>(null)
   const [recentWarning, setRecentWarning] = useState<string | null>(null)
@@ -93,6 +95,7 @@ function App() {
   }
 
   function setActiveSession(next: ProjectSession | null, protectedRecovery: ProtectedRecovery | null = null) {
+    setInformationOpen(false)
     sessionRef.current = next
     setSession(next)
     setSessionVersion((version) => version + 1)
@@ -101,6 +104,16 @@ function App() {
       ? new RecoveryAutosave(next, recoveryError, nativeRecoveryTransport, protectedRecovery)
       : null
   }
+
+  useEffect(() => {
+    if (session) return
+    document.title = APPLICATION_NAME
+    if (desktop) {
+      void getCurrentWindow().setTitle(APPLICATION_NAME).catch((cause: unknown) => {
+        console.error('Could not update the window title:', cause)
+      })
+    }
+  }, [session, desktop])
 
   useEffect(() => {
     if (!desktop) return
@@ -449,8 +462,12 @@ function App() {
 
   useEffect(() => {
     requestSaveRef.current = () => requestSave()
-    requestCloseRef.current = requestClose
+    requestCloseRef.current = () => {
+      if (informationOpen) setInformationOpen(false)
+      else requestClose()
+    }
     menuActionRef.current = (action) => {
+      if (informationOpen || startupBlocked) return
       const recent = /^recent-open-(\d+)$/.exec(action)
       if (recent) {
         openProject(Number(recent[1]))
@@ -465,6 +482,10 @@ function App() {
           else requestSave(action === 'project-save-as')
           break
         case 'project-welcome': returnToWelcome(); break
+        case 'project-information':
+          if (!sessionRef.current) setError('Open or create a project before editing project information.')
+          else if (!operation.current) setInformationOpen(true)
+          break
         case 'recent-clear':
           void runOperation('replace', 'open', async () => {
             try {
@@ -565,7 +586,11 @@ function App() {
           projectSession={session}
           browserFixture={!desktop}
           showProjectStatus={desktop}
+          informationOpen={informationOpen}
+          informationDisabled={busy}
+          onProjectInformation={() => setInformationOpen(true)}
         />
+        {informationOpen && <ProjectInformation project={session} onClose={() => setInformationOpen(false)} />}
         {warning}
         {error && (
           <div className="import-error-overlay" role="alert">

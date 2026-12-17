@@ -27,6 +27,30 @@ function memoryFiles() {
 }
 
 describe('project session integration', () => {
+  it('treats a metadata edit as one transaction and tracks restored content', async () => {
+    const { session, bytes } = create()
+    const files = memoryFiles()
+    await session.save('/metadata.pwnme', files)
+    const before = session.getSnapshot()
+    session.dispatch({ type: 'set-metadata', metadata: { ...before.session.metadata }, difficulty: before.session.difficulty })
+    expect(session.getSnapshot().revision).toBe(before.revision)
+    expect(session.getSnapshot().session.undoStack).toHaveLength(0)
+    session.dispatch({ type: 'set-tempo', tempo: 180 })
+    const edited = { title: 'Meteor', composer: 'Author', description: 'Details' }
+    session.dispatch({ type: 'set-metadata', metadata: edited, difficulty: 'hard' })
+    expect(session.getSnapshot().session.undoStack).toHaveLength(2)
+    expect(session.isDirty()).toBe(true)
+    session.dispatch({ type: 'undo' })
+    expect(session.getSnapshot().session).toMatchObject({ metadata: before.session.metadata, difficulty: 'easy', tempo: 180 })
+    session.dispatch({ type: 'redo' })
+    expect(session.getSnapshot().session).toMatchObject({ metadata: edited, difficulty: 'hard', tempo: 180 })
+    expect(session.getSnapshot()).toMatchObject({ projectId: before.projectId, path: '/metadata.pwnme' })
+    expect(session.getSnapshot().session.source?.bytes).toEqual(bytes)
+    session.dispatch({ type: 'undo' })
+    session.dispatch({ type: 'undo' })
+    expect(session.isDirty()).toBe(false)
+  })
+
   it('preserves a unique project identity across save, reopen, and save as', async () => {
     const first = create().session
     const second = create().session
@@ -59,8 +83,11 @@ describe('project session integration', () => {
     await opened.save('/new.pwnme', copy)
     expect(protectedPath).toBe('/old.pwnme')
     expect(opened.getSnapshot().legacyProject).toBe(false)
-    expect((await ProjectSession.open('/new.pwnme', files)).getSnapshot().projectId)
-      .toBe(opened.getSnapshot().projectId)
+    opened.dispatch({ type: 'set-metadata', metadata: { title: 'Upgraded', composer: 'Author' }, difficulty: 'hard' })
+    await opened.save('/new.pwnme', files)
+    const reopened = await ProjectSession.open('/new.pwnme', files)
+    expect(reopened.getSnapshot().projectId).toBe(opened.getSnapshot().projectId)
+    expect(reopened.getSnapshot().session).toMatchObject({ metadata: { title: 'Upgraded', composer: 'Author' }, difficulty: 'hard' })
   })
 
   it.each(['musicxml', 'mxl'] as const)('captures and restores persistent data and %s bytes', async (kind) => {

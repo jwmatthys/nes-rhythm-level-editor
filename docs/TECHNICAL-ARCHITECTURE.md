@@ -1318,6 +1318,14 @@ Store preferences using Tauri-compatible application data storage.
 
 Do not mix global preferences with exported level data.
 
+Recent project paths are stored separately from recovery in an application-data
+`recent-projects.json` registry, with a version and an ordered array of paths.
+The native service canonicalizes successfully accessed paths, deduplicates them,
+retains at most ten, and atomically replaces the registry. The File menu is
+refreshed after registry changes. Selecting an entry authorizes only its stored
+path and uses the existing validated project-open workflow. Registry errors are
+reported without changing project save or recovery state.
+
 ---
 
 ## 18. Single-Project Architecture
@@ -1663,7 +1671,7 @@ Implementation should proceed through independently verifiable phases.
 - Implement Save and Save As.
 - Implement autosave.
 - Implement crash recovery.
-- Implement project metadata and recent projects.
+- Implement project metadata.
 
 ### Phase 7: NES audio preview
 

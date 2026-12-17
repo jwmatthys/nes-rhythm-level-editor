@@ -44,6 +44,7 @@ vi.stubGlobal('ResizeObserver', TestResizeObserver)
 
 let files: Map<string, Uint8Array>
 let recoveryFiles: Map<string, Uint8Array>
+let recentPaths: string[]
 
 function recoveryRecord(metadata: object, bytes: Uint8Array): Uint8Array {
   const header = new TextEncoder().encode(JSON.stringify(metadata))
@@ -71,11 +72,26 @@ async function addRecovery(tempo = 180): Promise<string> {
 beforeEach(() => {
   files = new Map()
   recoveryFiles = new Map()
+  recentPaths = []
   mocks.onCloseRequested.mockResolvedValue(vi.fn())
   mocks.listen.mockResolvedValue(vi.fn())
   mocks.setTitle.mockResolvedValue(undefined)
   mocks.destroy.mockResolvedValue(undefined)
   mocks.invoke.mockImplementation(async (command: string, args: unknown, options?: { headers: Record<string, string> }) => {
+    if (command === 'initialize_recent_projects') return
+    if (command === 'record_recent_project' && typeof args === 'object' && args !== null && 'path' in args) {
+      const path = String(args.path)
+      recentPaths = [path, ...recentPaths.filter((entry) => entry !== path)].slice(0, 10)
+      return
+    }
+    if (command === 'select_recent_project' && typeof args === 'object' && args !== null && 'index' in args) {
+      return recentPaths[Number(args.index)]
+    }
+    if (command === 'remove_recent_project' && typeof args === 'object' && args !== null && 'path' in args) {
+      recentPaths = recentPaths.filter((entry) => entry !== String(args.path))
+      return
+    }
+    if (command === 'clear_recent_projects') { recentPaths = []; return }
     if (command === 'list_recoveries') return [...recoveryFiles.keys()]
     if (command === 'read_recovery' && typeof args === 'object' && args !== null && 'id' in args) {
       const contents = recoveryFiles.get(String(args.id))
@@ -125,9 +141,14 @@ function chooseFileAction(name: string) {
     'Save As': 'project-save-as',
     'Welcome Screen': 'project-welcome',
   }
+  if (!actions[name]) throw new Error(`Unknown native menu action: ${name}`)
+  chooseMenuAction(actions[name])
+}
+
+function chooseMenuAction(action: string) {
   const handler = mocks.listen.mock.calls.find(([event]) => event === 'project-menu-action')?.[1]
-  if (!handler || !actions[name]) throw new Error(`Unknown native menu action: ${name}`)
-  act(() => { handler({ payload: actions[name] }) })
+  if (!handler) throw new Error('Native menu handler is not installed')
+  act(() => { handler({ payload: action }) })
 }
 
 async function firstSave(path = '/first.pwnme') {
@@ -253,6 +274,7 @@ describe('manual project workflow', () => {
     expect(files.get('/legacy.pwnme')).toEqual(legacy)
     const upgraded = await deserializeProjectContainer(files.get('/copy.pwnme')!)
     expect(upgraded.projectId).toBeDefined()
+    await waitFor(() => expect(recentPaths).toEqual(['/copy.pwnme']))
     const write = mocks.invoke.mock.calls.find(([command]) => command === 'write_project_file')
     expect(write?.[2].headers['protected-project-path']).toBe(encodeURIComponent('/legacy.pwnme'))
   })
@@ -271,6 +293,74 @@ describe('manual project workflow', () => {
     expect(screen.getByRole('button', { name: 'Open Project' })).toBeTruthy()
     expect(files.get('/legacy.pwnme')).toEqual(legacy)
     expect(save).not.toHaveBeenCalled()
+    expect(recentPaths).toEqual([])
+  })
+
+  describe('recent project workflow', () => {
+    it('records saves, reopens through the existing workflow, and protects dirty edits', async () => {
+      await importProject()
+      await firstSave('/one.pwnme')
+      vi.mocked(save).mockResolvedValueOnce('/two.pwnme')
+      chooseFileAction('Save As')
+      await waitFor(() => expect(recentPaths).toEqual(['/two.pwnme', '/one.pwnme']))
+      chooseMenuAction('recent-open-1')
+      await waitFor(() => expect(recentPaths).toEqual(['/one.pwnme', '/two.pwnme']))
+      const tempo = screen.getByRole('combobox', { name: 'Tempo' }) as HTMLSelectElement
+      fireEvent.change(tempo, { target: { value: '180' } })
+      vi.mocked(message).mockResolvedValueOnce('Cancel')
+      chooseMenuAction('recent-open-1')
+      await waitFor(() => expect(message).toHaveBeenCalledOnce())
+      expect(tempo.value).toBe('180')
+      expect(recentPaths).toEqual(['/one.pwnme', '/two.pwnme'])
+      expect(screen.getByText(/one\.pwnme · Modified/)).toBeTruthy()
+    })
+
+    it('offers to remove a missing project without changing the session or recovery', async () => {
+      const tempo = await importProject()
+      await firstSave()
+      fireEvent.change(tempo, { target: { value: '180' } })
+      const id = await addRecovery()
+      recentPaths.unshift('/missing.pwnme')
+      vi.mocked(message).mockResolvedValueOnce('Keep').mockResolvedValueOnce('Remove')
+      chooseMenuAction('recent-open-0')
+      await waitFor(() => expect(message).toHaveBeenCalledOnce())
+      expect(recentPaths[0]).toBe('/missing.pwnme')
+      await waitFor(() => expect(screen.getByRole('combobox', { name: 'Tempo' })).toBe(tempo))
+      chooseMenuAction('recent-open-0')
+      await waitFor(() => expect(recentPaths).not.toContain('/missing.pwnme'))
+      expect(tempo.value).toBe('180')
+      expect(recoveryFiles.has(id)).toBe(true)
+    })
+
+    it('keeps corrupt projects listed and clears only recent history', async () => {
+      const tempo = await importProject()
+      await firstSave()
+      const id = await addRecovery()
+      files.set('/damaged.pwnme', new Uint8Array([1, 2, 3]))
+      recentPaths.unshift('/damaged.pwnme')
+      chooseMenuAction('recent-open-0')
+      expect((await screen.findByRole('alert')).textContent).toContain('not a valid project file')
+      expect(recentPaths).toContain('/damaged.pwnme')
+      expect(screen.getByRole('combobox', { name: 'Tempo' })).toBe(tempo)
+      chooseMenuAction('recent-clear')
+      await waitFor(() => expect(recentPaths).toEqual([]))
+      expect(files.has('/first.pwnme')).toBe(true)
+      expect(recoveryFiles.has(id)).toBe(true)
+    })
+
+    it('reports registry failures without reporting a successful project save as failed', async () => {
+      const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+      await importProject()
+      vi.mocked(save).mockResolvedValueOnce('/saved.pwnme')
+      const original = mocks.invoke.getMockImplementation()!
+      mocks.invoke.mockImplementation((command, ...args) =>
+        command === 'record_recent_project' ? Promise.reject(new Error('unavailable')) : original(command, ...args))
+      chooseFileAction('Save Project')
+      expect(await screen.findByText('Recent Projects could not be updated. Your project is unaffected.')).toBeTruthy()
+      expect(files.has('/saved.pwnme')).toBe(true)
+      expect(screen.getByText('saved.pwnme')).toBeTruthy()
+      log.mockRestore()
+    })
   })
 
   it('uses native project menu commands without an editor File button', async () => {

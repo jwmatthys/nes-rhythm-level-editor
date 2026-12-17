@@ -115,21 +115,19 @@ Primary actions:
 
 - New Project
 - Open Project
-- Recent Projects
 
 ### 3.2 Recent projects
 
-Recent projects display:
+The native File > Open Recent menu lists up to ten successfully opened or
+saved projects, newest first. Entries display the filename and parent path.
+The list persists between launches; reopening an entry moves it to the top.
+Legacy projects are listed only as their successfully upgraded copies, and
+recovered projects are listed after a successful manual Save As.
 
-- Composition title.
-- Project filename or location.
-- Last opened date.
-
-Selecting a recent project opens it in the editor window.
-
-Missing or inaccessible projects produce a clear error.
-
-The recent-project list must not silently remove or overwrite project files.
+Selecting an entry uses the normal validated Open workflow and unsaved-change
+protection. A missing or inaccessible project offers removal from the list.
+Clear Recent Projects removes the list without deleting project or recovery
+files or changing the active session. Registry failures produce a warning.
 
 ### 3.3 Returning to the welcome screen
 

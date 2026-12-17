@@ -54,7 +54,7 @@ impl PersistenceError {
 
 type Result<T> = std::result::Result<T, PersistenceError>;
 
-fn validate_path(path: &Path) -> Result<()> {
+pub(crate) fn validate_path(path: &Path) -> Result<()> {
     if !path.is_absolute()
         || !path
             .extension()
@@ -70,7 +70,7 @@ fn validate_path(path: &Path) -> Result<()> {
     Ok(())
 }
 
-fn authorize<R: Runtime>(webview: &Webview<R>, path: &Path) -> Result<()> {
+pub(crate) fn authorize<R: Runtime>(webview: &Webview<R>, path: &Path) -> Result<()> {
     validate_path(path)?;
     if !webview.fs_scope().is_allowed(path) {
         return Err(PersistenceError::new(

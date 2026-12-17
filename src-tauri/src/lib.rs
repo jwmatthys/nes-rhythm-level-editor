@@ -1,5 +1,6 @@
 mod import_source;
 mod project_persistence;
+mod recent_projects;
 mod recovery_storage;
 
 use tauri::{Emitter, Manager};
@@ -43,12 +44,22 @@ pub fn run() {
             log::error!("could not deliver project menu action: {error}");
           }
         }
+        action if action == "recent-clear" || action.starts_with("recent-open-") => {
+          if let Err(error) = app.emit_to("main", "project-menu-action", action) {
+            log::error!("could not deliver recent project menu action: {error}");
+          }
+        }
         _ => {}
       }
     })
     .invoke_handler(tauri::generate_handler![
       project_persistence::read_project_file,
       project_persistence::write_project_file,
+      recent_projects::initialize_recent_projects,
+      recent_projects::record_recent_project,
+      recent_projects::select_recent_project,
+      recent_projects::remove_recent_project,
+      recent_projects::clear_recent_projects,
       recovery_storage::list_recoveries,
       recovery_storage::read_recovery,
       recovery_storage::write_recovery,
@@ -83,9 +94,12 @@ pub fn run() {
           }
         }
       }
+      let recent_menu = Submenu::new(app, "Open Recent", false)?;
+      app.manage(recent_projects::RecentProjects::new(app, recent_menu.clone()));
       let file_menu = Submenu::with_items(app, "File", true, &[
         &MenuItem::with_id(app, "project-new", "New Project", true, Some("CmdOrCtrl+N"))?,
         &MenuItem::with_id(app, "project-open", "Open Project...", true, Some("CmdOrCtrl+O"))?,
+        &recent_menu,
         &PredefinedMenuItem::separator(app)?,
         &MenuItem::with_id(app, "project-save", "Save", true, Some("CmdOrCtrl+S"))?,
         &MenuItem::with_id(app, "project-save-as", "Save As...", true, Some("CmdOrCtrl+Shift+S"))?,

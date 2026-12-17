@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { isTauri } from '@tauri-apps/api/core'
+import { invoke, isTauri } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { message, open, save } from '@tauri-apps/plugin-dialog'
@@ -48,6 +48,7 @@ function App() {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [recoveryWarning, setRecoveryWarning] = useState<string | null>(null)
+  const [recentWarning, setRecentWarning] = useState<string | null>(null)
   const [recoveryItems, setRecoveryItems] = useState<RecoveryItem[] | null>(null)
   const [recoveryBusy, setRecoveryBusy] = useState(false)
   const [hasPendingRecovery, setHasPendingRecovery] = useState(false)
@@ -77,6 +78,20 @@ function App() {
     setRecoveryWarning(`${detail} Save your project manually and check storage access.`)
   }
 
+  function recentError(cause: unknown) {
+    console.error('Recent projects operation failed:', cause)
+    setRecentWarning('Recent Projects could not be updated. Your project is unaffected.')
+  }
+
+  async function recordRecent(path: string) {
+    if (!desktop) return
+    try {
+      await invoke('record_recent_project', { path })
+    } catch (cause) {
+      recentError(cause)
+    }
+  }
+
   function setActiveSession(next: ProjectSession | null, protectedRecovery: ProtectedRecovery | null = null) {
     sessionRef.current = next
     setSession(next)
@@ -86,6 +101,11 @@ function App() {
       ? new RecoveryAutosave(next, recoveryError, nativeRecoveryTransport, protectedRecovery)
       : null
   }
+
+  useEffect(() => {
+    if (!desktop) return
+    void invoke('initialize_recent_projects').catch(recentError)
+  }, [desktop])
 
   useEffect(() => {
     if (!desktop) return
@@ -182,6 +202,7 @@ function App() {
       }
     }
     await current.save(path)
+    await recordRecent(path)
     if (current === sessionRef.current) recoveredFirstSave.current = false
     const savedRevision = current.getSnapshot().savedRevision
     if (current === sessionRef.current && savedRevision !== null) {
@@ -274,29 +295,59 @@ function App() {
     })
   }
 
-  function openProject() {
-    void runOperation('replace', 'open', async () => {
-      const path = await open({ multiple: false, filters: PROJECT_FILTER, title: 'Open Project' })
-      if (typeof path !== 'string') return false
-      const next = await ProjectSession.open(path)
-      let candidatePath = path
-      if (next.getSnapshot().legacyProject) {
-        const choice = await message(
-          'This older project needs an upgraded copy before editing. The original will not be changed.',
-          { title: 'Upgrade Project', kind: 'info', buttons: { ok: 'Save a Copy', cancel: 'Cancel' } },
-        )
-        if (choice !== 'Save a Copy') return false
-        const copyPath = await save({
-          title: 'Save Upgraded Project Copy',
-          defaultPath: projectFilename(next.getSnapshot().session.metadata.title),
-          filters: PROJECT_FILTER,
+  async function openProjectPath(path: string, recent: boolean): Promise<boolean> {
+    let next: ProjectSession
+    try {
+      next = await ProjectSession.open(path)
+    } catch (cause) {
+      if (recent && cause instanceof ProjectPersistenceError &&
+        (cause.code === 'not_found' || cause.code === 'permission_denied')) {
+        const name = path.split(/[\\/]/).pop() || path
+        const choice = await message(`“${name}” is missing or inaccessible. Remove it from Recent Projects?`, {
+          title: 'Recent Project Unavailable',
+          kind: 'warning',
+          buttons: { ok: 'Remove', cancel: 'Keep' },
         })
-        if (!copyPath) return false
-        if (!/\.pwnme$/i.test(copyPath)) throw new ProjectPersistenceError('invalid_path', 'Invalid project extension.')
-        await next.save(copyPath)
-        candidatePath = copyPath
+        if (choice === 'Remove') {
+          try {
+            await invoke('remove_recent_project', { path })
+          } catch (error) {
+            recentError(error)
+          }
+        }
+        return false
       }
-      return replaceAfterConfirmation(next, () => ProjectSession.open(candidatePath))
+      throw cause
+    }
+    let candidatePath = path
+    if (next.getSnapshot().legacyProject) {
+      const choice = await message(
+        'This older project needs an upgraded copy before editing. The original will not be changed.',
+        { title: 'Upgrade Project', kind: 'info', buttons: { ok: 'Save a Copy', cancel: 'Cancel' } },
+      )
+      if (choice !== 'Save a Copy') return false
+      const copyPath = await save({
+        title: 'Save Upgraded Project Copy',
+        defaultPath: projectFilename(next.getSnapshot().session.metadata.title),
+        filters: PROJECT_FILTER,
+      })
+      if (!copyPath) return false
+      if (!/\.pwnme$/i.test(copyPath)) throw new ProjectPersistenceError('invalid_path', 'Invalid project extension.')
+      await next.save(copyPath)
+      candidatePath = copyPath
+    }
+    const replaced = await replaceAfterConfirmation(next, () => ProjectSession.open(candidatePath))
+    if (replaced) await recordRecent(candidatePath)
+    return replaced
+  }
+
+  function openProject(index?: number) {
+    void runOperation('replace', 'open', async () => {
+      const path = index === undefined
+        ? await open({ multiple: false, filters: PROJECT_FILTER, title: 'Open Project' })
+        : await invoke<string>('select_recent_project', { index })
+      if (typeof path !== 'string') return false
+      return openProjectPath(path, index !== undefined)
     })
   }
 
@@ -353,6 +404,7 @@ function App() {
         if (!path) return
         if (!/\.pwnme$/i.test(path)) throw new ProjectPersistenceError('invalid_path', 'Invalid project extension.')
         await previous.session.save(path)
+        await recordRecent(path)
         try {
           await nativeRecoveryTransport.delete(previous.session.getSnapshot().projectId, previous.protectedRecovery.snapshotId)
         } catch (cause) {
@@ -399,6 +451,11 @@ function App() {
     requestSaveRef.current = () => requestSave()
     requestCloseRef.current = requestClose
     menuActionRef.current = (action) => {
+      const recent = /^recent-open-(\d+)$/.exec(action)
+      if (recent) {
+        openProject(Number(recent[1]))
+        return
+      }
       switch (action) {
         case 'project-new': importFromNativeDialog(); break
         case 'project-open': openProject(); break
@@ -408,6 +465,17 @@ function App() {
           else requestSave(action === 'project-save-as')
           break
         case 'project-welcome': returnToWelcome(); break
+        case 'recent-clear':
+          void runOperation('replace', 'open', async () => {
+            try {
+              await invoke('clear_recent_projects')
+              return true
+            } catch (cause) {
+              recentError(cause)
+              return false
+            }
+          })
+          break
       }
     }
   })
@@ -449,11 +517,17 @@ function App() {
     setActiveSession(new ProjectSession(result))
   }
 
-  const warning = recoveryWarning && (
-    <aside className="recovery-warning" role="status">
-      <span>{recoveryWarning}</span>
-      <button type="button" onClick={() => setRecoveryWarning(null)}>Dismiss</button>
-    </aside>
+  const warning = (
+    <>
+      {recoveryWarning && <aside className="recovery-warning" role="status">
+        <span>{recoveryWarning}</span>
+        <button type="button" onClick={() => setRecoveryWarning(null)}>Dismiss</button>
+      </aside>}
+      {recentWarning && <aside className="recovery-warning" role="status">
+        <span>{recentWarning}</span>
+        <button type="button" onClick={() => setRecentWarning(null)}>Dismiss</button>
+      </aside>}
+    </>
   )
 
   if (startupBlocked) {
@@ -520,7 +594,7 @@ function App() {
             <button type="button" className="primary-button" onClick={importFromNativeDialog} disabled={busy}>
               New Project
             </button>
-            <button type="button" className="secondary-button" onClick={openProject} disabled={busy}>
+            <button type="button" className="secondary-button" onClick={() => openProject()} disabled={busy}>
               Open Project
             </button>
           </div>

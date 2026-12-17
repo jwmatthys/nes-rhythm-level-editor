@@ -226,8 +226,8 @@ Verified locally:
   system shutdown paths, has not been performed.
 - Windows and Linux behavior remains unverified.
 
-Remaining Phase 6 work includes external change detection, metadata editing,
-and recent projects. Overall Phase 6 remains **in progress**.
+Remaining Phase 6 work includes external change detection and metadata editing.
+Overall Phase 6 remains **in progress**.
 
 Phase 6D — Autosave and Crash Recovery: **implemented**. Version 2 project
 containers carry a stable UUID across Save, Save As, and reopening. Version 1
@@ -264,6 +264,21 @@ An interrupted process may leave an import staging file in the temporary
 directory; crash cleanup is not implemented. Concurrent writers and external
 file changes are not detected. Windows replacement and directory durability
 remain subject to the limitations described in the architecture.
+
+Phase 6E — Recent Projects: **complete**. It uses a versioned, application-local
+`recent-projects.json` path registry separate from recovery. The native File
+menu displays up to ten entries, newest first, with parent paths. Successful
+opens and saves update the list; legacy upgrades register only their copies,
+and recovered projects register after Save As. Missing or inaccessible files
+offer removal, while clearing the registry leaves project and recovery files
+untouched. Registry failures produce a nonblocking warning.
+
+Type checking, lint, 178 frontend tests, the frontend build, 25 Rust tests,
+`cargo check`, and the macOS Tauri application and DMG build passed.
+An isolated macOS application verified native menu updates, ordering, restart
+persistence, reopening an entry, and clearing the list without deleting the two
+test project files. Native missing-file and unsaved-change acceptance were not
+completed; Windows and Linux remain unverified.
 
 MusicXML reimport is explicitly deferred beyond Phase 6 and the initial
 release. The previously added standalone reconciliation helper remains

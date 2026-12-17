@@ -99,6 +99,7 @@ textarea:disabled {
 }
 
 .welcome-screen {
+  box-sizing: border-box;
   display: grid;
   min-height: 100vh;
   place-items: center;
@@ -113,6 +114,7 @@ textarea:disabled {
   padding: clamp(1.75rem, 5vw, 3.25rem);
   border: 1px solid var(--line);
   border-radius: 16px;
+  color: var(--ink);
   background: var(--surface);
   box-shadow: 0 20px 60px rgb(22 34 46 / 8%);
 }
@@ -165,6 +167,13 @@ textarea:disabled {
   display: flex;
   flex-wrap: wrap;
   gap: 0.6rem;
+}
+
+.browser-actions button {
+  min-height: 30px;
+  padding: 0.3rem 0.65rem;
+  font-size: 0.82rem;
+  font-weight: 400;
 }
 
 .browser-note {

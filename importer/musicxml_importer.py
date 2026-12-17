@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Iterable, Optional
 import xml.etree.ElementTree as ElementTree
 
-from music21 import chord, converter, meter, midi, note, stream, tempo
+from music21 import articulations, chord, converter, meter, midi, note, stream, tempo
 
 
 PROTOCOL_VERSION = 1
@@ -20,6 +20,7 @@ MAX_INPUT_BYTES = 50 * 1024 * 1024
 MAX_MXL_BYTES = 100 * 1024 * 1024
 MAX_MXL_UNCOMPRESSED_BYTES = 250 * 1024 * 1024
 TICKS_PER_QUARTER = 96
+NOTE_GAP_TICKS = 7
 MUSICXML_DOCTYPE = re.compile(
     rb'<!DOCTYPE\s+score-partwise\s+PUBLIC\s+'
     rb'"-//Recordare//DTD MusicXML 4\.0 Partwise//EN"\s+'
@@ -420,12 +421,23 @@ def normalize_score(path: Path) -> tuple[Optional[dict], list[dict]]:
                 "pitch": midi_pitch,
                 "tie": element.tie.type if element.tie is not None else None,
                 "measure": measure_number(element),
+                "staccato": any(type(mark) is articulations.Staccato
+                                 for mark in element.articulations),
             })
 
         raw_notes.sort(key=lambda item: (item["onset"], item["pitch"]))
         normalized_notes = []
         previous = None
+        previous_end = -1
         for raw in raw_notes:
+            if raw["onset"] < previous_end:
+                errors.append(diagnostic(
+                    "OVERLAPPING_NOTES",
+                    "Notes overlap within an imported monophonic part.",
+                    partId=part_id, partName=part_name,
+                    measureNumber=raw["measure"],
+                ))
+            previous_end = max(previous_end, raw["onset"] + raw["duration"])
             tie = raw["tie"]
             should_extend = (
                 previous is not None
@@ -436,6 +448,8 @@ def normalize_score(path: Path) -> tuple[Optional[dict], list[dict]]:
             if should_extend:
                 previous["durationTicks"] += raw["duration"]
                 previous["_tie_open"] = tie in ("start", "continue")
+                previous["_staccato"] = raw["staccato"]
+                previous["_last_duration"] = raw["duration"]
                 continue
 
             normalized = {
@@ -445,12 +459,22 @@ def normalize_score(path: Path) -> tuple[Optional[dict], list[dict]]:
                 "durationTicks": raw["duration"],
                 "midiPitch": raw["pitch"],
                 "_tie_open": tie in ("start", "continue"),
+                "_staccato": raw["staccato"],
+                "_last_duration": raw["duration"],
             }
             normalized_notes.append(normalized)
             previous = normalized
 
-        for item in normalized_notes:
+        for index, item in enumerate(normalized_notes):
             item.pop("_tie_open", None)
+            last_duration = item.pop("_last_duration")
+            if item.pop("_staccato"):
+                item["durationTicks"] -= last_duration // 2
+            elif (index + 1 < len(normalized_notes)
+                  and item["midiPitch"] == normalized_notes[index + 1]["midiPitch"]
+                  and item["onsetTick"] + item["durationTicks"]
+                  == normalized_notes[index + 1]["onsetTick"]):
+                item["durationTicks"] = max(1, item["durationTicks"] - NOTE_GAP_TICKS)
 
         percussion = bool(normalized_notes) and all(
             48 <= item["midiPitch"] <= 63 for item in normalized_notes

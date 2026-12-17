@@ -209,10 +209,21 @@ The importer must:
 - Preserve actual sounding pitches.
 - Support chromatic notes.
 - Combine valid ties into sustained notes.
+- Shorten an ordinary note by seven ticks, down to a minimum of one tick,
+  only when the next note has the same pitch and begins immediately after
+  it. Treat a tied chain as one note. Preserve other notated durations and
+  rests.
+- Import a staccato note at half its notated duration, rounding an odd tick
+  count up. On a tied chain, only a mark on the final segment applies, and
+  only that segment is shortened. Ignore earlier marks; no additional
+  seven-tick gap is applied when the final segment is staccato.
 - Ignore slurs.
 - Expand repeats into a linear timeline.
 - Preserve changing measure structures.
 - Reject rhythms not exactly representable at 96 PPQ.
+
+Note onsets and composition duration remain based on the notation. Noise
+playback instead uses the configured burst duration.
 
 Unsupported expressive markings may be ignored for NES playback.
 
@@ -1821,7 +1832,10 @@ scope.
 | Cmd/Ctrl+V | Paste projectiles |
 | Cmd/Ctrl+Z | Undo |
 | Cmd/Ctrl+Shift+Z | Redo |
+| Cmd/Ctrl+N | New project |
+| Cmd/Ctrl+O | Open project |
 | Cmd/Ctrl+S | Save project |
+| Cmd/Ctrl+Shift+S | Save project as |
 | Cmd/Ctrl+Q | Quit |
 | Ctrl/Cmd+Wheel | Horizontal zoom |
 | Mouse wheel | Horizontal scroll |

@@ -238,6 +238,99 @@ describe('playback project command lock', () => {
   })
 })
 
+describe('Windows project shortcuts', () => {
+  beforeEach(() => {
+    vi.spyOn(navigator, 'platform', 'get').mockReturnValue('Win32')
+  })
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  function shortcut(key: string, options: KeyboardEventInit = {}) {
+    const event = new KeyboardEvent('keydown', {
+      key, ctrlKey: true, bubbles: true, cancelable: true, ...options,
+    })
+    fireEvent(window, event)
+    return event
+  }
+
+  it.each([
+    ['n', 'MusicXML'],
+    ['o', 'NES Music Level Editor Project'],
+  ])('opens the correct picker with Ctrl+%s', async (key, filterName) => {
+    vi.mocked(open).mockResolvedValueOnce(null)
+    render(<App />)
+    await screen.findByRole('button', { name: 'New Project' })
+    expect(shortcut(key).defaultPrevented).toBe(true)
+    await waitFor(() => expect(open).toHaveBeenCalledOnce())
+    expect(vi.mocked(open).mock.calls[0][0]).toMatchObject({
+      filters: [{ name: filterName }],
+    })
+  })
+
+  it('saves and saves as through the existing project workflow', async () => {
+    const tempo = await importProject()
+    vi.mocked(save).mockResolvedValueOnce('/first.pwnme')
+    expect(shortcut('s').defaultPrevented).toBe(true)
+    await waitFor(() => expect(files.has('/first.pwnme')).toBe(true))
+    await waitFor(() => expect(screen.getByText('first.pwnme')).toBeTruthy())
+    fireEvent.change(tempo, { target: { value: '180' } })
+    expect(shortcut('s').defaultPrevented).toBe(true)
+    await waitFor(async () => expect((await deserializeProjectContainer(files.get('/first.pwnme')!)).project.tempo).toBe(180))
+    vi.mocked(save).mockResolvedValueOnce('/second.pwnme')
+    expect(shortcut('S', { shiftKey: true }).defaultPrevented).toBe(true)
+    await waitFor(() => expect(files.has('/second.pwnme')).toBe(true))
+    expect(vi.mocked(save).mock.calls[1][0]).toMatchObject({ title: 'Save Project As' })
+  })
+
+  it('protects unsaved changes on Ctrl+Q', async () => {
+    await importProject()
+    vi.mocked(message).mockResolvedValueOnce('Cancel').mockResolvedValueOnce('Discard Changes')
+    expect(shortcut('q').defaultPrevented).toBe(true)
+    await waitFor(() => expect(message).toHaveBeenCalledOnce())
+    expect(mocks.destroy).not.toHaveBeenCalled()
+    expect(shortcut('q').defaultPrevented).toBe(true)
+    await waitFor(() => expect(mocks.destroy).toHaveBeenCalledOnce())
+  })
+
+  it('respects the project information dialog while handling shortcuts', async () => {
+    await importProject()
+    chooseMenuAction('project-information')
+    const title = screen.getByLabelText('Title')
+    const saveEvent = new KeyboardEvent('keydown', {
+      key: 's', ctrlKey: true, bubbles: true, cancelable: true,
+    })
+    fireEvent(title, saveEvent)
+    expect(saveEvent.defaultPrevented).toBe(true)
+    expect(save).not.toHaveBeenCalled()
+    const quitEvent = new KeyboardEvent('keydown', {
+      key: 'q', ctrlKey: true, bubbles: true, cancelable: true,
+    })
+    fireEvent(title, quitEvent)
+    expect(screen.queryByRole('dialog', { name: 'Project Information' })).toBeNull()
+    expect(mocks.destroy).not.toHaveBeenCalled()
+  })
+
+  it('ignores repeated keys and unrelated modifier combinations', async () => {
+    render(<App />)
+    await screen.findByRole('button', { name: 'New Project' })
+    expect(shortcut('n', { repeat: true }).defaultPrevented).toBe(true)
+    expect(shortcut('n', { altKey: true }).defaultPrevented).toBe(false)
+    expect(shortcut('n', { shiftKey: true }).defaultPrevented).toBe(false)
+    expect(shortcut('n', { metaKey: true }).defaultPrevented).toBe(false)
+    expect(open).not.toHaveBeenCalled()
+  })
+
+  it('does not add the Windows handler on other platforms', async () => {
+    vi.spyOn(navigator, 'platform', 'get').mockReturnValue('MacIntel')
+    render(<App />)
+    await screen.findByRole('button', { name: 'New Project' })
+    expect(shortcut('n').defaultPrevented).toBe(false)
+    expect(open).not.toHaveBeenCalled()
+  })
+})
+
 describe('project information', () => {
   it('validates, commits one undoable change, and preserves metadata through Save As and reopen', async () => {
     await importProject()
@@ -586,7 +679,7 @@ describe('manual project workflow', () => {
     await waitFor(() => expect(mocks.setResizable).toHaveBeenCalledTimes(2))
     expect(mocks.setFullscreen).toHaveBeenCalledWith(false)
     expect(mocks.unmaximize).toHaveBeenCalledOnce()
-    expect(mocks.setSize).toHaveBeenNthCalledWith(2, expect.objectContaining({ width: 584, height: 480 }))
+    expect(mocks.setSize).toHaveBeenNthCalledWith(2, expect.objectContaining({ width: 584, height: 540 }))
     expect(mocks.setResizable).toHaveBeenNthCalledWith(2, false)
     expect(mocks.center).toHaveBeenCalledOnce()
     expect(mocks.setSize.mock.invocationCallOrder[1]).toBeLessThan(mocks.setResizable.mock.invocationCallOrder[1])
@@ -647,7 +740,7 @@ describe('manual project workflow', () => {
     expect(mocks.setResizable).toHaveBeenCalledTimes(1)
     await act(async () => { finishResize(); await Promise.resolve() })
     await waitFor(() => expect(mocks.setResizable).toHaveBeenLastCalledWith(false))
-    expect(mocks.setSize).toHaveBeenLastCalledWith(expect.objectContaining({ width: 584, height: 480 }))
+    expect(mocks.setSize).toHaveBeenLastCalledWith(expect.objectContaining({ width: 584, height: 540 }))
     expect(mocks.setWebviewFocus).not.toHaveBeenCalled()
   })
 

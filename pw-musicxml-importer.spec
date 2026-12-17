@@ -2,7 +2,7 @@
 
 
 a = Analysis(
-    ['/Users/jmatthys/GitHub/nes-rhythm-level-editor/importer/musicxml_importer.py'],
+    ['C:\\Users\\joel\\Documents\\GitHub\\nes-rhythm-level-editor\\importer\\musicxml_importer.py'],
     pathex=[],
     binaries=[],
     datas=[],

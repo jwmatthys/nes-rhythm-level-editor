@@ -118,8 +118,9 @@ All tick values must be nonnegative integers.
 
 Note durations must be positive integers.
 
-Imported rhythms that cannot be represented exactly at 96 PPQ must be
-rejected rather than silently quantized.
+Imported notated onsets and durations that cannot be represented exactly at
+96 PPQ must be rejected rather than silently quantized. Staccato sounding
+durations are half the notated ticks, rounded up when the tick count is odd.
 
 This matches the current NES musical timing architecture.
 
@@ -320,6 +321,14 @@ Adjacent notes are allowed, including repeated pitches.
 
 A tie becomes one sustained note. A repeated note without a tie remains
 two distinct notes and must retrigger.
+
+For MusicXML imports, ordinary notes are shortened by seven ticks (minimum
+one sounding tick) only when immediately followed by the same pitch.
+Other ordinary notes retain their notated durations. Staccato notes use half
+their notated duration, rounded up. A tied chain is processed as one note,
+and staccato on the final segment shortens only that segment; staccato on
+earlier segments is ignored. Exported durations reflect these sounding
+durations, while note onsets remain unchanged.
 
 ### 4.4 Pulse Settings
 

@@ -507,6 +507,16 @@ Reject malformed or ambiguous ties.
 
 Slurs are ignored.
 
+After tie consolidation, shorten an ordinary note by seven ticks, retaining at
+least one tick, only if the next note is the same pitch and starts exactly
+at its notated end. Preserve durations before different pitches, existing
+rests and at the end of the part. A staccato mark on the final segment
+halves that segment's duration, rounded up to an integer tick, without
+shortening the preceding tied segments or applying the ordinary gap.
+Ignore staccato marks on earlier segments. Keep notated onsets and composition
+duration, and validate overlaps before shortening. The configured noise burst
+length remains authoritative for noise playback.
+
 ### 7.8 Tempo
 
 On initial import:
@@ -875,6 +885,11 @@ Convert normalized notes to absolute NTSC frames using the domain's checked
 tick-to-frame conversion. Translate the compiled events to APU register
 batches, then advance the APU continuously across PCM blocks without resetting
 between blocks.
+
+When a rest between notes collapses to zero frames, preview treats the notes
+as adjacent without changing their imported tick durations. Such a transition
+may not have an audible silence. Distinct note onsets that collide on the
+same frame remain an error.
 
 The preview must use the same musical timing and channel semantics as
 the exported NES music.

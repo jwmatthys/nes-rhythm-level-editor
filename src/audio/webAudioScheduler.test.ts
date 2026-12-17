@@ -18,6 +18,7 @@ class FakePcmSource implements PcmBlockSource {
   cursor = 0
   resetCount = 0
   disposeCount = 0
+  failGenerate = false
 
   constructor(sampleRate = 48_000, durationFrames = 60, silent = false) {
     this.sampleRate = sampleRate
@@ -26,6 +27,7 @@ class FakePcmSource implements PcmBlockSource {
   }
 
   generateBlock(frameCount = 3): GeneratedPcmBlock | null {
+    if (this.failGenerate) throw new Error('test PCM generation failure')
     if (this.cursor >= this.durationFrames) return null
     const startFrame = this.cursor
     const endFrame = Math.min(startFrame + frameCount, this.durationFrames)
@@ -172,6 +174,7 @@ describe('rolling Web Audio scheduler', () => {
       expect(context.sources.length).toBe(3)
       expect(scheduler.queuedSourceCount).toBe(3)
       expect(scheduler.nextScheduledTime).toBeLessThanOrEqual(0.2)
+      expect(scheduler.scheduledStartTime).toBe(0.02)
       for (let index = 0; index < context.sources.length; index += 1) {
         const source = context.sources[index]
         expect(source.startTime).toBeCloseTo(
@@ -275,6 +278,24 @@ describe('rolling Web Audio scheduler', () => {
     expect(error?.code).toBe('AUDIO_GRAPH_FAILURE')
     expect(scheduler.state).toBe('failed')
     expect(scheduler.queuedSourceCount).toBe(0)
+    scheduler.dispose()
+  })
+
+  it('surfaces PCM generation errors and cancels already scheduled buffers', () => {
+    const source = new FakePcmSource()
+    const { scheduler, context } = createScheduler(
+      new FakeContext(),
+      source,
+      { queueTargetSeconds: 0.05, maximumQueuedSeconds: 0.1 },
+    )
+    expect(scheduler.start()).toBeNull()
+    source.failGenerate = true
+    context.currentTime = 0.03
+    const error = scheduler.pump()
+    expect(error?.code).toBe('PCM_GENERATION_FAILURE')
+    expect(scheduler.state).toBe('failed')
+    expect(scheduler.queuedSourceCount).toBe(0)
+    expect(context.sources.every((audioSource) => audioSource.stopped)).toBe(true)
     scheduler.dispose()
   })
 

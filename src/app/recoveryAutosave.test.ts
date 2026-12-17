@@ -63,6 +63,21 @@ describe('recovery autosave scheduling', () => {
     await autosave.stop()
   })
 
+  it('does not create recovery snapshots for playhead movement', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    const { session, writes, transport } = setup()
+    const state = session.getSnapshot()
+    await session.restore(await createProjectSnapshot(state.session, state.projectId), '/saved.pwnme')
+    const autosave = new RecoveryAutosave(session, vi.fn(), transport)
+
+    session.dispatch({ type: 'set-playhead', tick: 144 })
+    await vi.advanceTimersByTimeAsync(60_000)
+
+    expect(session.isDirty()).toBe(false)
+    expect(writes).toHaveLength(0)
+    await autosave.stop()
+  })
+
   it('debounces persistent changes and ignores transient changes', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
     const { session, writes, transport, written } = setup()

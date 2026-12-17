@@ -6,6 +6,12 @@ import type { NormalizedScore } from '../domain/types'
 import { EditorWorkspace } from './EditorWorkspace'
 import { createInitialEditorSession } from '../app/editorSession'
 import { createProjectSnapshot, ProjectSession } from '../app/projectSession'
+import type {
+  PlaybackAudioContext,
+  PlaybackControllerOptions,
+} from '../audio/playbackController'
+import type { AudioBufferPort, AudioBufferSourcePort, SchedulerTimers } from '../audio/webAudioScheduler'
+import type { GeneratedPcmBlock, PcmBlockSource } from '../audio/pcmGenerator'
 
 class TestResizeObserver implements ResizeObserver {
   private readonly callback: ResizeObserverCallback
@@ -26,6 +32,148 @@ class TestResizeObserver implements ResizeObserver {
 
 vi.stubGlobal('ResizeObserver', TestResizeObserver)
 afterEach(cleanup)
+
+class TestAudioBuffer implements AudioBufferPort {
+  readonly duration: number
+
+  constructor(length: number, sampleRate: number) {
+    this.duration = length / sampleRate
+  }
+
+  copyToChannel(): void {}
+}
+
+class TestAudioSource implements AudioBufferSourcePort {
+  buffer: AudioBufferPort | null = null
+  onended: ((event: Event) => void) | null = null
+  stopped = false
+
+  connect(destination: AudioNode): unknown {
+    return destination
+  }
+
+  disconnect(): void {}
+
+  start(): void {}
+
+  stop(): void {
+    this.stopped = true
+  }
+}
+
+class TestAudioContext implements PlaybackAudioContext {
+  currentTime = 0
+  readonly sampleRate = 48_000
+  state: AudioContextState = 'suspended'
+  readonly destination = {} as AudioNode
+  readonly sources: TestAudioSource[] = []
+  closeCount = 0
+  #listeners = new Set<EventListener>()
+
+  async resume(): Promise<void> {
+    this.state = 'running'
+    this.#emitState()
+  }
+
+  async close(): Promise<void> {
+    this.closeCount += 1
+    this.state = 'closed'
+    this.#emitState()
+  }
+
+  createBuffer(_channels: number, length: number, sampleRate: number): AudioBufferPort {
+    return new TestAudioBuffer(length, sampleRate)
+  }
+
+  createBufferSource(): AudioBufferSourcePort {
+    const source = new TestAudioSource()
+    this.sources.push(source)
+    return source
+  }
+
+  addEventListener(_type: 'statechange', listener: EventListener): void {
+    this.#listeners.add(listener)
+  }
+
+  removeEventListener(_type: 'statechange', listener: EventListener): void {
+    this.#listeners.delete(listener)
+  }
+
+  #emitState(): void {
+    for (const listener of this.#listeners) listener(new Event('statechange'))
+  }
+}
+
+class TestTimers implements SchedulerTimers {
+  setInterval(): number {
+    return 1
+  }
+
+  clearInterval(): void {}
+}
+
+class TestFrames {
+  #nextId = 1
+  readonly callbacks = new Map<number, FrameRequestCallback>()
+
+  request(callback: FrameRequestCallback): number {
+    const id = this.#nextId++
+    this.callbacks.set(id, callback)
+    return id
+  }
+
+  cancel(handle: number): void {
+    this.callbacks.delete(handle)
+  }
+}
+
+class TestPcmSource implements PcmBlockSource {
+  readonly sampleRate: number
+  readonly durationFrames: number
+  cursor = 0
+
+  constructor(sampleRate: number, durationFrames: number) {
+    this.sampleRate = sampleRate
+    this.durationFrames = durationFrames
+  }
+
+  generateBlock(frameCount = 3): GeneratedPcmBlock | null {
+    if (this.cursor >= this.durationFrames) return null
+    const startFrame = this.cursor
+    const endFrame = Math.min(startFrame + frameCount, this.durationFrames)
+    const length = Math.max(1, Math.round((endFrame - startFrame) * this.sampleRate / 60))
+    this.cursor = endFrame
+    return {
+      left: new Float32Array(length),
+      right: new Float32Array(length),
+      startFrame,
+      endFrame,
+      complete: endFrame === this.durationFrames,
+    }
+  }
+
+  reset(): void {
+    this.cursor = 0
+  }
+
+  dispose(): void {}
+}
+
+function playbackFixtures() {
+  const context = new TestAudioContext()
+  const frames = new TestFrames()
+  const options: Pick<
+    PlaybackControllerOptions,
+    'audioContextFactory' | 'generatorFactory' | 'animationFrames' | 'schedulerOptions'
+  > = {
+    audioContextFactory: () => context,
+    generatorFactory: (compilation, _channels, rate) =>
+      new TestPcmSource(rate, Number(compilation.durationFrames ?? 0)),
+    animationFrames: frames,
+    schedulerOptions: { timers: new TestTimers() },
+  }
+  return { context, frames, options }
+}
 
 describe('EditorWorkspace', () => {
   it('restores persisted view settings and updates the active session while navigating', async () => {
@@ -215,17 +363,61 @@ describe('EditorWorkspace', () => {
     }
   })
 
-  it('exposes static disabled playback and manual position controls', () => {
+  it('enables Play while stopped and keeps Stop disabled until playback starts', () => {
     render(<EditorWorkspace score={previewScore as NormalizedScore} />)
     const controls = within(screen.getByLabelText('Playback controls'))
-    for (const name of ['Play', 'Stop']) {
-      const button = controls.getByRole('button', { name }) as HTMLButtonElement
-      expect(button.disabled).toBe(true)
-      expect(button.querySelector('svg[aria-hidden="true"]')).toBeTruthy()
-    }
+    const play = controls.getByRole('button', { name: 'Play' }) as HTMLButtonElement
+    const stop = controls.getByRole('button', { name: 'Stop' }) as HTMLButtonElement
+    expect(play.disabled).toBe(false)
+    expect(stop.disabled).toBe(true)
+    expect(play.querySelector('svg[aria-hidden="true"]')).toBeTruthy()
+    expect(stop.querySelector('svg[aria-hidden="true"]')).toBeTruthy()
     const ruler = screen.getByTestId('timeline-ruler')
     fireEvent.click(ruler, { clientX: 48, clientY: 15 })
     expect(screen.getByTestId('position-display').textContent).toContain('86 ticks')
+  })
+
+  it('connects Play and Stop without duplicating playback across rerenders', async () => {
+    const score = previewScore as NormalizedScore
+    const project = new ProjectSession(createInitialEditorSession(score))
+    project.dispatch({ type: 'set-playhead', tick: 96 })
+    const { context, options } = playbackFixtures()
+    const view = render(
+      <EditorWorkspace score={score} projectSession={project} playbackOptions={options} />,
+    )
+    const play = screen.getByRole('button', { name: 'Play' }) as HTMLButtonElement
+    const stop = screen.getByRole('button', { name: 'Stop' }) as HTMLButtonElement
+
+    await act(async () => { fireEvent.click(play); await Promise.resolve() })
+    expect(play.disabled).toBe(true)
+    expect(stop.disabled).toBe(false)
+    expect(context.sources.length).toBeGreaterThan(0)
+    expect(project.getSnapshot().session.playheadTick).toBe(96)
+
+    view.rerender(
+      <EditorWorkspace score={score} projectSession={project} playbackOptions={options} />,
+    )
+    expect(context.sources.length).toBeGreaterThan(0)
+    fireEvent.click(screen.getByTestId('timeline-ruler'), { clientX: 400, clientY: 15 })
+    expect(project.getSnapshot().session.playheadTick).toBe(96)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Stop' }))
+    expect(project.getSnapshot().session.playheadTick).toBe(96)
+    expect(context.sources.every((source) => source.stopped)).toBe(true)
+  })
+
+  it('disposes playback resources when the workspace unmounts', async () => {
+    const { context, options } = playbackFixtures()
+    const view = render(
+      <EditorWorkspace score={previewScore as NormalizedScore} playbackOptions={options} />,
+    )
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Play' }))
+      await Promise.resolve()
+    })
+    view.unmount()
+    expect(context.closeCount).toBe(1)
+    expect(context.sources.every((source) => source.stopped)).toBe(true)
   })
 
   it('limits button and wheel zoom-out to the full song', () => {

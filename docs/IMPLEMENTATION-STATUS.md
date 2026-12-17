@@ -179,8 +179,8 @@ Deferred:
 
 ## Phase 6 — Project Persistence
 
-Status: **complete**. Phase 7A and 7B are complete; Phase 7C transport and UI
-integration is the next implementation phase.
+Status: **complete**. Phase 7A, 7B, and 7C are complete. Phase 7D and later
+playback work remains deferred pending explicit authorization.
 
 Completed subphases:
 
@@ -347,3 +347,47 @@ Not included:
 - AudioWorklet output or native desktop acceptance testing.
 
 These are deferred to Phase 7C. Existing saved preview settings are unchanged.
+
+## Phase 7C — Basic Play/Stop Transport Integration
+
+Status: **implemented**. Automated verification has passed; native desktop
+and frontend builds have passed. Native UI interaction and audible playback
+have not been manually verified.
+
+Implemented:
+
+- A dedicated transport controller snapshots and compiles the active score,
+  creates/resumes Web Audio only on Play, and uses the AudioContext's actual
+  sample rate.
+- Playback starts at the current playhead. The frame-relative compiler
+  restarts sustained notes at frame zero with their original ending time and
+  schedules only the remaining composition, including trailing rests.
+- The displayed playhead derives from `AudioContext.currentTime`, scheduled
+  start time, and the fixed tempo. Stop, completion, startup failure, and
+  underrun restore the original starting tick.
+- Stop cancels queued buffers and stale callbacks. Project replacement and
+  workspace/window teardown dispose the playback controller and audio context.
+- Playback position is transient: it does not affect project fingerprints,
+  dirty state, undo/redo, or recovery. Historical project playhead values are
+  ignored on restore and retained as zero on save for container compatibility.
+- Play/Stop controls and nonblocking playback notices are connected to the
+  editor. No Pause/Resume, active seeking, Mute/Solo audio integration, master
+  volume, or full editing lock was added.
+- Focused compiler, scheduler, controller, project-session, recovery, and
+  React integration tests.
+
+Verified locally:
+
+- TypeScript checking, lint, all 230 frontend tests, the production frontend
+  build, 18 isolated JSNES APU prototype tests, and `cargo check` passed.
+- The macOS Apple Silicon Tauri application and DMG bundles built successfully.
+- `tauri:dev` compiled and launched the editor. Native UI interaction and
+  speaker listening were not verified.
+
+Remaining:
+
+- Native audible output and cross-platform playback acceptance need manual
+  verification.
+- Phase 7D and later features remain deferred, including Pause/Resume,
+  seeking during playback, Mute/Solo integration and persistence migration,
+  master volume, and full playback editing locks.

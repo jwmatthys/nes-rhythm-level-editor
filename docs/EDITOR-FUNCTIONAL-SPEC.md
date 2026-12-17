@@ -1108,7 +1108,7 @@ A compact single-row toolbar appears above the timeline.
 
 Controls:
 
-- Play/Pause.
+- Play.
 - Stop.
 - Musical position display.
 - Tempo dropdown.
@@ -1157,17 +1157,19 @@ The display must account for changing meters.
 
 ## 17. Editor Audio Playback
 
-### Phase 7B implementation boundary
+### Phase 7C implementation boundary
 
-Phase 7B implements the production audio compiler, JSNES APU adapter,
-continuous PCM generator, and bounded Web Audio scheduler. It does not add
-user-facing playback controls or integrate audio with the playhead.
+Phase 7C connects Play and Stop to the production compiler, JSNES APU adapter,
+continuous PCM generator, and bounded Web Audio scheduler. Playback begins at
+the current playhead, which follows `AudioContext.currentTime` while audio is
+scheduled. Stop, natural completion, and errors restore the original starting
+tick. The playhead is transient and does not dirty the project or create
+undo/redo or recovery entries; historical saved playhead fields are ignored
+when opening and written as zero for compatibility.
 
-The requirements below describe the intended completed editor behavior.
-Play/Pause, Stop, seek reconstruction, playhead movement, master volume,
-Mute/Solo playback integration, and audio-session persistence migration
-remain deferred to Phase 7C. The Phase 7B scheduler starts at the beginning
-of a composition and has no pause or seek operation.
+Play/Stop transport does not provide Pause/Resume or seeking during playback.
+Mute/Solo, master volume, full editing locks, and migration of historical
+preview settings remain deferred.
 
 ### 17.1 Audio engine
 
@@ -1200,16 +1202,21 @@ Clicking the timeline ruler sets the playhead.
 
 Pressing Play or Space begins playback from that position.
 
-Playback must support starting inside sustained notes.
+When Play begins inside a sustained note, restart it with a fresh attack and
+play only its remaining duration. Do not fast-forward the APU through earlier
+composition audio.
 
-The audio engine must reconstruct the appropriate active channel state
-when seeking.
+Seeking while playback is active is not supported.
 
 ### 17.4 Playhead movement
 
 During playback:
 
-- The playhead moves left to right.
+- The playhead follows elapsed audio time using `AudioContext.currentTime`,
+  including the scheduler's initial lead time.
+- Position updates derive from the fixed tempo and original starting tick,
+  rather than accumulated animation-frame intervals.
+- The position is clamped to the composition duration.
 - The timeline remains stationary initially.
 - Scrolling begins when the playhead approaches the right edge.
 - The playhead remains visible.
@@ -1218,21 +1225,18 @@ During playback:
 A provisional scrolling threshold is approximately 80% of the visible
 timeline width.
 
-### 17.5 Pause
+### 17.5 Pause and Resume
 
-Pause:
+Pause and Resume are not supported by the basic Play/Stop transport.
 
-- Suspends playback.
-- Leaves the playhead at its current position.
-
-Resume continues from that position.
+Do not expose a Pause control.
 
 ### 17.6 Stop
 
 Stop:
 
-- Silences playback.
-- Returns the playhead to its most recent playback starting position.
+- Immediately cancels queued audio and stops playhead progression.
+- Returns the playhead to the position where this playback began.
 
 This allows repeated auditioning of excerpts without repositioning
 the playhead.
@@ -1241,9 +1245,11 @@ the playhead.
 
 At the end of the composition:
 
-- Stop playback.
+- Wait for the final scheduled audio buffer to finish, then stop playback.
 - Silence the APU preview.
-- Return the playhead to the saved starting position.
+- Return the playhead to the original starting position.
+
+Trailing rests are part of the composition duration and play through.
 
 ### 17.8 Looping
 

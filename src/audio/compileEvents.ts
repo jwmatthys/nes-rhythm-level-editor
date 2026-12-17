@@ -47,6 +47,7 @@ export type AudioCompilationErrorCode =
   | 'INVALID_TIMER_VALUE'
   | 'UNREPRESENTABLE_NOTE_DURATION'
   | 'UNREPRESENTABLE_EVENT_COLLISION'
+  | 'INVALID_START_TICK'
 
 export interface AudioCompilationDiagnostic {
   code: AudioCompilationErrorCode
@@ -314,6 +315,116 @@ function makeEvents(input: AudioEventInput): AudioCompilation {
   return { valid: true, events, durationFrames, diagnostics: [] }
 }
 
-export function compileAudioEvents(input: AudioEventInput): AudioCompilation {
-  return makeEvents(input)
+export function compileAudioEvents(
+  input: AudioEventInput,
+  startTick = 0,
+): AudioCompilation {
+  if (!isValidTick(startTick) || !isValidTick(input.score.timing.durationTicks) ||
+    startTick > input.score.timing.durationTicks) {
+    return {
+      valid: false,
+      events: [],
+      durationFrames: null,
+      diagnostics: [{
+        code: 'INVALID_START_TICK',
+        message: 'Playback start must be a valid tick within the composition.',
+        entityIds: [],
+        tick: startTick,
+      }],
+    }
+  }
+
+  const compilation = makeEvents(input)
+  if (!compilation.valid || startTick === 0) return compilation
+  const startFrame = checkedFrame(startTick, input.tempo)
+  if (startFrame === null || compilation.durationFrames === null) {
+    return {
+      valid: false,
+      events: [],
+      durationFrames: null,
+      diagnostics: [{
+        code: 'FRAME_OVERFLOW',
+        message: 'Playback start exceeds the supported NES frame range.',
+        entityIds: [],
+        tick: startTick,
+      }],
+    }
+  }
+
+  const diagnostics: AudioCompilationDiagnostic[] = []
+  const events = compilation.events
+    .filter((event) => event.frame >= startFrame &&
+      (event.kind === 'noteOff' || event.tick >= startTick))
+    .map((event) => ({ ...event, frame: event.frame - startFrame }))
+
+  for (const channel of CHANNEL_ORDER) {
+    const assignedPartId = input.channels[channel].assignedPartId
+    if (assignedPartId === null) continue
+    const part = input.score.parts.find(({ id }) => id === assignedPartId)
+    if (!part) continue
+    for (const note of part.notes) {
+      const activeByTick = note.onsetTick < startTick &&
+        note.onsetTick + note.durationTicks > startTick
+      const noteStartFrame = checkedFrame(note.onsetTick, input.tempo)
+      const noteEndFrame = channel === 'noise'
+        ? noteStartFrame === null
+          ? null
+          : noteStartFrame + BigInt(input.channels.noise.burstFrames)
+        : checkedFrame(note.onsetTick + note.durationTicks, input.tempo)
+      const active = channel === 'noise'
+        ? noteStartFrame !== null && noteEndFrame !== null &&
+          noteStartFrame < startFrame && noteEndFrame > startFrame
+        : activeByTick
+      if (!active || noteStartFrame === null || noteEndFrame === null) continue
+      if (noteEndFrame <= startFrame) {
+        diagnostics.push(error(
+          'UNREPRESENTABLE_NOTE_DURATION',
+          'The remaining note duration quantizes to zero or fewer NES frames.',
+          note,
+          channel,
+          startTick,
+          startFrame,
+        ))
+        continue
+      }
+      events.push({
+        frame: 0n,
+        tick: startTick,
+        channel,
+        kind: 'noteOn',
+        noteId: note.id,
+        midiPitch: note.midiPitch,
+      })
+    }
+  }
+
+  const noteOnsByChannelFrame = new Map<string, CompiledNoteOn[]>()
+  for (const event of events) {
+    if (event.kind !== 'noteOn') continue
+    const key = `${event.channel}:${event.frame}`
+    noteOnsByChannelFrame.set(key, [...(noteOnsByChannelFrame.get(key) ?? []), event])
+  }
+  for (const colliding of noteOnsByChannelFrame.values()) {
+    if (colliding.length > 1) {
+      diagnostics.push({
+        code: 'UNREPRESENTABLE_EVENT_COLLISION',
+        message: 'Playback start and another note onset quantize to the same NES frame.',
+        entityIds: colliding.map(({ noteId }) => noteId),
+        channel: colliding[0].channel,
+        tick: startTick,
+        frame: 0n,
+      })
+    }
+  }
+  if (diagnostics.length > 0) {
+    return { valid: false, events: [], durationFrames: null, diagnostics }
+  }
+
+  events.sort(compareEvents)
+  return {
+    valid: true,
+    events,
+    durationFrames: compilation.durationFrames - startFrame,
+    diagnostics: [],
+  }
 }

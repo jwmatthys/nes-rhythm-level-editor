@@ -828,6 +828,10 @@ The editable project must contain:
 - Preview mute/solo states.
 - Editor zoom and scroll state.
 
+The playhead is transient editor state. For compatibility, the current
+project container still accepts its historical `view.playheadTick` field,
+ignores its value when opening a project, and writes zero when saving.
+
 Recovery snapshots are stored separately from manually saved projects and
 use atomic replacement. Autosave must not overwrite the project file.
 Each project has a stable recovery identity and at most one committed

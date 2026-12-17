@@ -12,6 +12,7 @@ import { UnsupportedProjectVersionError } from './app/projectContainer'
 import { RecoveryAutosave, type ProtectedRecovery } from './app/recoveryAutosave'
 import { nativeRecoveryTransport, readRecovery, type RecoveryCandidate } from './app/recoveryStorage'
 import { projectErrorMessage, projectFilename } from './app/projectWorkflow'
+import type { PlaybackNotice } from './audio/playbackController'
 import { EditorWorkspace } from './components/EditorWorkspace'
 import { ProjectInformation } from './components/ProjectInformation'
 import { importMusicXmlWithSource, type ImporterDiagnostic } from './importer/musicXmlImporter'
@@ -49,6 +50,7 @@ function App() {
   const [busy, setBusy] = useState(false)
   const [informationOpen, setInformationOpen] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [playbackNotice, setPlaybackNotice] = useState<PlaybackNotice | null>(null)
   const [recoveryWarning, setRecoveryWarning] = useState<string | null>(null)
   const [recentWarning, setRecentWarning] = useState<string | null>(null)
   const [recoveryItems, setRecoveryItems] = useState<RecoveryItem[] | null>(null)
@@ -96,6 +98,7 @@ function App() {
 
   function setActiveSession(next: ProjectSession | null, protectedRecovery: ProtectedRecovery | null = null) {
     setInformationOpen(false)
+    setPlaybackNotice(null)
     sessionRef.current = next
     setSession(next)
     setSessionVersion((version) => version + 1)
@@ -589,9 +592,20 @@ function App() {
           informationOpen={informationOpen}
           informationDisabled={busy}
           onProjectInformation={() => setInformationOpen(true)}
+          onPlaybackNotice={setPlaybackNotice}
         />
         {informationOpen && <ProjectInformation project={session} onClose={() => setInformationOpen(false)} />}
         {warning}
+        {playbackNotice && (
+          <div
+            className="import-error-overlay"
+            role={playbackNotice.severity === 'error' ? 'alert' : 'status'}
+          >
+            <strong>{playbackNotice.severity === 'error' ? 'Audio playback failed' : 'Playback notice'}</strong>
+            <p>{playbackNotice.message}</p>
+            <button type="button" onClick={() => setPlaybackNotice(null)}>Dismiss</button>
+          </div>
+        )}
         {error && (
           <div className="import-error-overlay" role="alert">
             <strong>Project operation failed</strong>

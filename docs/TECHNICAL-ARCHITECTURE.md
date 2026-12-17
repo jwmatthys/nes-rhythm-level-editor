@@ -396,6 +396,9 @@ Project state includes:
 - Preview-only mute and solo settings.
 
 Undo history is maintained separately from serialized project content.
+The playhead is transient: historical `view.playheadTick` values are accepted
+for compatibility but ignored on restore and written as zero. Preview
+mute/solo project fields remain unchanged until their later migration.
 
 ---
 
@@ -837,9 +840,9 @@ Define an audio engine interface supporting:
 
 The UI must not depend directly on JSNES internals.
 
-Phase 7B provides the production compilation, PCM generation, JSNES adapter,
-and Web Audio scheduling layers. It does not yet expose the complete transport
-facade described above; UI integration and transport behavior remain Phase 7C.
+Phase 7C provides a basic Play/Stop controller over the Phase 7B compilation,
+PCM generation, JSNES adapter, and Web Audio scheduling layers. Pause, active
+seeking, master volume, and Mute/Solo playback integration remain deferred.
 
 ### 12.3 APU emulation
 
@@ -890,10 +893,12 @@ Keep audio generation independent of React rendering frequency.
 
 ### 12.6 Seeking
 
-Seeking is not implemented in Phase 7B. PCM generation begins at frame zero;
-reconstructing channel state for a playhead seek remains deferred to Phase 7C.
+Active seeking is not implemented. Starting playback while stopped at a
+nonzero playhead compiles a frame-relative schedule without advancing the APU
+through earlier audio. Notes active at that position retrigger at frame zero
+and retain their original ending frames.
 
-Seeking must reconstruct active channel state.
+Reconstructing channel state during playback remains deferred.
 
 When playback begins inside a sustained note:
 
@@ -905,17 +910,19 @@ Do not wait until the next note onset.
 
 ### 12.7 Playback state
 
-The Phase 7B scheduler tracks its own idle, running, completed, cancelled,
-failed, and disposed lifecycle. This is resource/scheduling state, not the
-user-facing stopped/playing/paused transport.
+The Phase 7C controller tracks stopped, starting, playing, and stopping
+transport states. The Phase 7B scheduler separately tracks idle, running,
+completed, cancelled, failed, and disposed resource states.
 
-Maintain:
+The basic transport supports:
 
 - Stopped.
+- Starting.
 - Playing.
-- Paused.
+- Stopping.
 
-Also maintain the saved playback starting position.
+It captures the starting tick for Stop, natural completion, and error
+recovery. There is no Pause or Resume state.
 
 Stop returns to that position.
 
@@ -965,10 +972,11 @@ NES ROM where practical.
 Do not assume that correct event timestamps guarantee identical
 audible latency.
 
-Phase 7B verifies event compilation, register translation, sample-rate and
-long-run sample timing, block continuity, channel gating, and scheduler
-lifecycle with automated tests. Transport, seek, pause/resume, and native
-desktop audio acceptance remain outstanding.
+Phase 7C tests verify compilation from a frame-relative playhead, transport
+startup and cancellation, audio-clock-driven position updates, final-buffer
+completion, error recovery, and resource cleanup. Active seeking,
+pause/resume, actual audible playback, and cross-platform desktop acceptance
+remain outstanding.
 
 ---
 
@@ -1726,14 +1734,16 @@ Implementation should proceed through independently verifiable phases.
 - Recent Projects and Project Information.
 - External project-file change detection is deferred beyond the initial release.
 
-### Phase 7: NES audio preview — in progress
+### Phase 7: NES audio preview — Phase 7C complete
 
 - Phase 7A prototype: complete; see `experiments/jsnes-apu/`.
 - Phase 7B production audio compilation and scheduling: complete.
-- Phase 7C transport and UI integration: next.
+- Phase 7C basic Play/Stop transport and UI integration: complete.
 
-Phase 7C remains responsible for playback transport, seeking, UI-connected
-Mute/Solo, master volume, and project-session ownership.
+Phase 7D and later playback work is not started. Deferred work includes
+Pause/Resume, seeking during playback, Mute/Solo integration and persistence
+migration, master volume, full editing locks, and additional desktop audio
+acceptance.
 
 ### Phase 8: JSON export
 

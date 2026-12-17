@@ -28,7 +28,7 @@ function projectData(session: EditorSession): EditorProjectData {
     metadata: session.metadata,
     difficulty: session.difficulty,
     previewTracks: session.previewTracks,
-    view: { ...session.view, playheadTick: session.playheadTick },
+    view: { ...session.view, playheadTick: 0 },
   }
 }
 
@@ -40,7 +40,7 @@ export function projectFingerprint(session: EditorSession): string {
     metadata: session.metadata,
     difficulty: session.difficulty,
     previewTracks: session.previewTracks,
-    view: { ...session.view, playheadTick: session.playheadTick },
+    view: session.view,
   })
 }
 
@@ -69,7 +69,7 @@ export async function restoreProjectSnapshot(snapshot: ProjectContainer): Promis
     metadata: data.metadata,
     difficulty: data.difficulty,
     previewTracks: data.previewTracks,
-    playheadTick: data.view.playheadTick,
+    playheadTick: 0,
     view: { zoom: data.view.zoom, horizontalScroll: data.view.horizontalScroll },
     restoredView: true,
   }
@@ -140,7 +140,7 @@ export class ProjectSession {
         changed = false
         break
       case 'set-playhead':
-        changed = previous.playheadTick !== session.playheadTick
+        changed = false
         break
       case 'set-view':
         changed = previous.view.zoom !== session.view.zoom ||

@@ -3,6 +3,12 @@ import { isTauri } from '@tauri-apps/api/core'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { ProjectileLane } from './ProjectileLane'
 import { tickToMeasureBeat } from '../domain/musicalTiming'
+import { PlaybackController } from '../audio/playbackController'
+import type {
+  PlaybackControllerOptions,
+  PlaybackNotice,
+  PlaybackState,
+} from '../audio/playbackController'
 import type {
   ChannelId,
   ImportedPart,
@@ -59,6 +65,11 @@ interface EditorWorkspaceProps {
   informationOpen?: boolean
   informationDisabled?: boolean
   onProjectInformation?: () => void
+  onPlaybackNotice?: (notice: PlaybackNotice | null) => void
+  playbackOptions?: Pick<
+    PlaybackControllerOptions,
+    'audioContextFactory' | 'generatorFactory' | 'animationFrames' | 'schedulerOptions'
+  >
 }
 
 function partName(part: ImportedPart): string {
@@ -460,12 +471,21 @@ export function EditorWorkspace({
   informationOpen = false,
   informationDisabled = false,
   onProjectInformation,
+  onPlaybackNotice,
+  playbackOptions,
 }: EditorWorkspaceProps) {
   const [controller] = useState(() => projectSession ?? new ProjectSession(createInitialEditorSession(initialScore)))
   const { session, generation, path, saving } = useSyncExternalStore(controller.subscribe, controller.getSnapshot)
   const dirty = controller.isDirty()
   const score = session.score
   const dispatch = controller.dispatch
+  const [playbackState, setPlaybackState] = useState<PlaybackState>('stopped')
+  const [localPlaybackNotice, setLocalPlaybackNotice] = useState<PlaybackNotice | null>(null)
+  const playbackController = useRef<PlaybackController | null>(null)
+  const playbackNoticeHandler = useRef(onPlaybackNotice)
+  const playbackOptionsValue = useRef(playbackOptions)
+  playbackNoticeHandler.current = onPlaybackNotice
+  const projectGeneration = useRef(generation)
   const [viewportWidth, setViewportWidth] = useState(0)
   const viewport: TimelineViewport = useMemo(() => {
     const saved = {
@@ -495,6 +515,36 @@ export function EditorWorkspace({
     score.timing.durationTicks || 384,
     firstFourMeasureTicks || 384,
   ))
+
+  useEffect(() => {
+    const transport = new PlaybackController({
+      ...playbackOptionsValue.current,
+      onPosition: (tick) => controller.dispatch({ type: 'set-playhead', tick }),
+      onStateChange: setPlaybackState,
+      onNotice: (notice) => {
+        if (playbackNoticeHandler.current) playbackNoticeHandler.current(notice)
+        else setLocalPlaybackNotice(notice)
+      },
+    })
+    playbackController.current = transport
+    const teardown = () => transport.dispose()
+    window.addEventListener('pagehide', teardown)
+    window.addEventListener('beforeunload', teardown)
+    return () => {
+      window.removeEventListener('pagehide', teardown)
+      window.removeEventListener('beforeunload', teardown)
+      transport.dispose()
+      if (playbackController.current === transport) playbackController.current = null
+    }
+  }, [controller])
+
+  useEffect(() => {
+    if (projectGeneration.current === generation) return
+    projectGeneration.current = generation
+    playbackController.current?.stop({ restorePosition: false })
+    playbackNoticeHandler.current?.(null)
+    setLocalPlaybackNotice(null)
+  }, [generation])
 
   useEffect(() => {
     const title = `${session.metadata.title}${dirty ? ' *' : ''} | NES Music Level Editor`
@@ -559,7 +609,21 @@ export function EditorWorkspace({
   }, [maxScroll, viewport.scrollX, scrollbarContentWidth])
 
   function setPlayhead(tick: number) {
+    const state = playbackController.current?.state
+    if (state !== undefined && state !== 'stopped') return
     dispatch({ type: 'set-playhead', tick })
+  }
+
+  function play() {
+    const current = controller.getSnapshot().session
+    if (!playbackController.current) return
+    if (playbackNoticeHandler.current) playbackNoticeHandler.current(null)
+    else setLocalPlaybackNotice(null)
+    void playbackController.current.play({
+      score: current.score,
+      tempo: current.tempo,
+      channels: current.channels,
+    }, current.playheadTick)
   }
 
   function zoomTo(requestedScale: number, anchorX: number) {
@@ -644,14 +708,38 @@ export function EditorWorkspace({
           </select>
         </label>
         <div className="toolbar-playback" aria-label="Playback controls">
-          <button type="button" className="playback-play" aria-label="Play" disabled title="Audio playback is planned for a later phase">
+          <button
+            type="button"
+            className="playback-play"
+            aria-label="Play"
+            aria-busy={playbackState === 'starting'}
+            disabled={playbackState !== 'stopped'}
+            title={playbackState === 'starting' ? 'Starting audio playback' : 'Play from the current playhead'}
+            onClick={play}
+          >
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M 5 3 L 20 12 L 5 21 Z" /></svg>
           </button>
-          <button type="button" className="playback-stop" aria-label="Stop" disabled title="Audio playback is planned for a later phase">
+          <button
+            type="button"
+            className="playback-stop"
+            aria-label="Stop"
+            disabled={playbackState === 'stopped'}
+            title="Stop and restore the playback starting position"
+            onClick={() => playbackController.current?.stop()}
+          >
             <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="5" width="14" height="14" /></svg>
           </button>
         </div>
       </header>
+      {localPlaybackNotice && (
+        <aside
+          className="recovery-warning playback-notice"
+          role={localPlaybackNotice.severity === 'error' ? 'alert' : 'status'}
+        >
+          <span>{localPlaybackNotice.message}</span>
+          <button type="button" onClick={() => setLocalPlaybackNotice(null)}>Dismiss</button>
+        </aside>
+      )}
 
       <section className="workspace-body" aria-label="Music editor workspace">
         <aside className="track-controls-column" aria-label="Track controls">

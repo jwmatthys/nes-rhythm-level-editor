@@ -108,7 +108,7 @@ describe('project session integration', () => {
       tempo: 180, channels: { triangle: { assignedPartId: 'P-extra' }, pulse1: { duty: 25 } },
       metadata: { title: 'Title', composer: 'Composer', description: 'Notes' }, difficulty: 'hard',
       previewTracks: { pulse1: { muted: true }, pulse2: { solo: true } },
-      view: { playheadTick: 144, zoom: 2, horizontalScroll: 50 },
+      view: { playheadTick: 0, zoom: 2, horizontalScroll: 50 },
       projectiles: [projectile],
     })
     const restored = await restoreProjectSnapshot(snapshot)
@@ -116,6 +116,7 @@ describe('project session integration', () => {
     expect(restored.selectedProjectileIds).toEqual([])
     expect(restored.undoStack).toEqual([])
     expect(restored.redoStack).toEqual([])
+    expect(restored.playheadTick).toBe(0)
     expect(restored.lastTrajectory).toBe(1)
     expect(await createProjectSnapshot(restored)).toEqual(snapshot)
     snapshot.source.bytes[0] = 0
@@ -161,6 +162,24 @@ describe('project session integration', () => {
     expect(session.isDirty()).toBe(false)
     session.dispatch({ type: 'set-view', zoom: 2, horizontalScroll: 50 })
     expect(session.isDirty()).toBe(true)
+  })
+
+  it('keeps playhead movement transient and saves historical playhead fields at zero', async () => {
+    const { session } = create()
+    const files = memoryFiles()
+    await session.save('/playhead.pwnme', files)
+    const saved = session.getSnapshot()
+
+    session.dispatch({ type: 'set-playhead', tick: 144 })
+
+    expect(session.getSnapshot().session.playheadTick).toBe(144)
+    expect(session.getSnapshot().revision).toBe(saved.revision)
+    expect(session.getSnapshot().session.undoStack).toEqual(saved.session.undoStack)
+    expect(session.getSnapshot().session.redoStack).toEqual(saved.session.redoStack)
+    expect(session.isDirty()).toBe(false)
+    const snapshot = await createProjectSnapshot(session.getSnapshot().session)
+    expect(snapshot.project.view.playheadTick).toBe(0)
+    expect((await restoreProjectSnapshot(snapshot)).playheadTick).toBe(0)
   })
 
   it('marks only the captured revision saved when editing continues during an asynchronous save', async () => {

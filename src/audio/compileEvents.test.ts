@@ -71,6 +71,52 @@ describe('musical audio event compilation', () => {
     expect(at90.events.map(({ frame }) => frame)).toEqual([40n, 160n])
   })
 
+  it('restarts an active sustained note at the playhead with its original ending', () => {
+    const result = compileAudioEvents(makeInput({
+      pulse1: [note('sustain', 'pulse1-part', 96, 384, 69)],
+    }), 192)
+    expect(result.valid).toBe(true)
+    expect(result.durationFrames).toBe(180n)
+    expect(result.events.map(({ frame, kind, tick, noteId }) =>
+      [frame, kind, tick, noteId],
+    )).toEqual([
+      [0n, 'noteOn', 192, 'sustain'],
+      [90n, 'noteOff', 480, 'sustain'],
+    ])
+  })
+
+  it('starts in a rest without replaying prior notes', () => {
+    const result = compileAudioEvents(makeInput({
+      pulse1: [
+        note('prior', 'pulse1-part', 0, 48, 60),
+        note('next', 'pulse1-part', 288, 96, 62),
+      ],
+    }), 192)
+    expect(result.valid).toBe(true)
+    expect(result.events.map(({ frame, kind, noteId }) => [frame, kind, noteId])).toEqual([
+      [30n, 'noteOn', 'next'],
+      [60n, 'noteOff', 'next'],
+    ])
+  })
+
+  it('restarts an active noise burst only for its remaining frames', () => {
+    const result = compileAudioEvents(makeInput({
+      noise: [note('burst', 'noise-part', 0, 24, 48)],
+    }), 12)
+    expect(result.valid).toBe(true)
+    expect(result.events.map(({ frame, kind, noteId }) => [frame, kind, noteId])).toEqual([
+      [0n, 'noteOn', 'burst'],
+      [2n, 'noteOff', 'burst'],
+    ])
+  })
+
+  it('rejects invalid playback ticks', () => {
+    expect(compileAudioEvents(makeInput(), -1).diagnostics[0].code)
+      .toBe('INVALID_START_TICK')
+    expect(compileAudioEvents(makeInput(), 769).diagnostics[0].code)
+      .toBe('INVALID_START_TICK')
+  })
+
   it('applies half-frame rounding toward the later frame', () => {
     const notes = [note('half', 'pulse1-part', 655_171, 96, 60)]
     const result = compileAudioEvents(makeInput({ pulse1: notes }, 30, 655_267))

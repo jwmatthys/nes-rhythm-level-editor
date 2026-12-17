@@ -49,6 +49,7 @@ export type AudioSchedulerErrorCode =
   | 'UNDERRUN'
   | 'QUEUE_LIMIT_EXCEEDED'
   | 'INVALID_PCM_BLOCK'
+  | 'PCM_GENERATION_FAILURE'
   | 'AUDIO_GRAPH_FAILURE'
 
 export class AudioSchedulerError extends Error {
@@ -163,6 +164,10 @@ export class WebAudioScheduler {
     return this.#nextScheduledTime
   }
 
+  get scheduledStartTime(): number | null {
+    return this.#startTime
+  }
+
   start(): AudioSchedulerError | null {
     if (this.#disposed || this.#state !== 'idle') {
       return this.#fail(new AudioSchedulerError(
@@ -239,7 +244,16 @@ export class WebAudioScheduler {
     while (!this.#sourceExhausted) {
       const queuedUntil = this.#nextScheduledTime ?? context.currentTime
       if (queuedUntil - context.currentTime >= this.#queueTargetSeconds) break
-      const block = this.#activeGenerator().generateBlock(this.#framesPerBuffer)
+      let block: GeneratedPcmBlock | null
+      try {
+        block = this.#activeGenerator().generateBlock(this.#framesPerBuffer)
+      } catch (error) {
+        return this.#fail(new AudioSchedulerError(
+          'PCM_GENERATION_FAILURE',
+          `Unable to generate PCM audio: ${messageOf(error)}`,
+          error,
+        ))
+      }
       if (block === null) {
         this.#sourceExhausted = true
         break

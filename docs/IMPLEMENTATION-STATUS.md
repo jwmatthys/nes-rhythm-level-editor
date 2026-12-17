@@ -179,7 +179,7 @@ Deferred:
 
 ## Phase 6 — Project Persistence
 
-Status: **complete**. Phase 7A, 7B, and 7C are complete. Phase 7D and later
+Status: **complete**. Phase 7A, 7B, 7C, and 7D are complete. Phase 7E and later
 playback work remains deferred pending explicit authorization.
 
 Completed subphases:
@@ -350,9 +350,10 @@ These are deferred to Phase 7C. Existing saved preview settings are unchanged.
 
 ## Phase 7C — Basic Play/Stop Transport Integration
 
-Status: **implemented**. Automated verification has passed; native desktop
-and frontend builds have passed. Native UI interaction and audible playback
-have not been manually verified.
+Status: **implemented**. Automated verification and native builds have passed.
+The user manually confirmed Phase 7C audible output, Play/Stop, mid-note
+startup, completion, and playhead restoration. Phase 7D audible seeking has
+not been manually verified.
 
 Implemented:
 
@@ -381,13 +382,61 @@ Verified locally:
 - TypeScript checking, lint, all 230 frontend tests, the production frontend
   build, 18 isolated JSNES APU prototype tests, and `cargo check` passed.
 - The macOS Apple Silicon Tauri application and DMG bundles built successfully.
-- `tauri:dev` compiled and launched the editor. Native UI interaction and
-  speaker listening were not verified.
+- `tauri:dev` compiled and launched the editor.
 
 Remaining:
 
-- Native audible output and cross-platform playback acceptance need manual
-  verification.
-- Phase 7D and later features remain deferred, including Pause/Resume,
-  seeking during playback, Mute/Solo integration and persistence migration,
-  master volume, and full playback editing locks.
+- Phase 7D active seeking is implemented below. Pause/Resume, Mute/Solo
+  integration and persistence migration, master volume, and full playback
+  editing locks remain deferred.
+
+## Phase 7D — Seeking During Playback
+
+Status: **implemented**. Automated verification and the macOS Apple Silicon
+Tauri application/DMG build passed. Audible seeking and cross-platform
+playback acceptance remain unverified.
+
+Implemented:
+
+- Clicking the timeline ruler while playing immediately replaces the queued
+  stream and continues from the selected, clamped integer tick. While stopped,
+  ruler clicks retain the existing transient-playhead behavior.
+- The controller reuses the active AudioContext, invalidates the old
+  generation, cancels and disposes queued audio, and recompiles from the
+  destination without advancing through earlier APU state.
+- Sustained pulse and triangle notes, plus active noise bursts, receive fresh
+  attacks at the destination and retain their original note-off/burst
+  termination frames. Future notes retain independently projected absolute
+  timing; rests remain silent.
+- The selected tick and scheduler start time establish a new audio-clock
+  origin. The original tick captured by Play remains the restoration point
+  after Stop, completion, or an error, regardless of repeated seeks.
+- Every new playback stream ramps from silence to full output over 20 ms using
+  one gain node shared by its buffers, avoiding per-buffer volume dips.
+- Rapid active seeks replace each other synchronously. Seeks during initial
+  AudioContext resume update the pending destination; stale sources, timers,
+  completion events, and animation callbacks cannot revive older streams.
+- Seeking does not alter project fingerprints, dirty state, Undo/Redo,
+  recovery snapshots, or exported data.
+- Focused compiler, transport lifecycle, and React ruler integration tests
+  cover boundaries, sustained notes, noise retriggers, rapid seeks,
+  cancellation, reanchoring, restoration, and errors.
+
+Verified locally:
+
+- `npm run typecheck`, `npm run lint`, and `npm run build` passed.
+- `npm test` passed all 246 tests across 25 files; the isolated JSNES APU
+  prototype passed all 18 tests.
+- `cargo check --manifest-path src-tauri/Cargo.toml` passed.
+- `npm run tauri:build` produced the macOS Apple Silicon application and DMG.
+- `tauri:dev` compiled and launched. No manual interaction or listening check
+  for active seeking was performed.
+
+Remaining:
+
+- Manually verify audible seeking on desktop, including rapid seeks, sustained
+  attacks, rests, and original-start restoration. Cross-platform playback
+  acceptance remains for CI and platform testing.
+- Phase 7E and later features remain deferred, including Pause/Resume,
+  Mute/Solo playback integration and persistence migration, master volume,
+  and full playback editing locks.

@@ -21,6 +21,7 @@ export interface AudioContextPort {
   readonly destination: AudioNode
   createBuffer(numberOfChannels: number, length: number, sampleRate: number): AudioBufferPort
   createBufferSource(): AudioBufferSourcePort
+  createGain(): GainNode
   addEventListener(type: 'statechange', callback: EventListener): void
   removeEventListener(type: 'statechange', callback: EventListener): void
 }
@@ -76,6 +77,7 @@ const DEFAULT_TIMERS: SchedulerTimers = {
   setInterval: (callback, delayMs) => globalThis.setInterval(callback, delayMs),
   clearInterval: (handle) => globalThis.clearInterval(handle),
 }
+const PLAYBACK_FADE_IN_SECONDS = 0.02
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
@@ -96,6 +98,7 @@ export class WebAudioScheduler {
   #state: AudioSchedulerState = 'idle'
   #error: AudioSchedulerError | null = null
   #sources = new Set<AudioBufferSourcePort>()
+  #gainNode: GainNode | null = null
   #timer: ReturnType<typeof globalThis.setInterval> | null = null
   #generation = 0
   #startTime: number | null = null
@@ -197,6 +200,22 @@ export class WebAudioScheduler {
 
     this.#generation += 1
     this.#startTime = context.currentTime + this.#initialLeadSeconds
+    try {
+      const gainNode = context.createGain()
+      this.#gainNode = gainNode
+      gainNode.connect(context.destination)
+      gainNode.gain.setValueAtTime(0, this.#startTime)
+      gainNode.gain.linearRampToValueAtTime(
+        1,
+        this.#startTime + PLAYBACK_FADE_IN_SECONDS,
+      )
+    } catch (error) {
+      return this.#fail(new AudioSchedulerError(
+        'AUDIO_GRAPH_FAILURE',
+        `Unable to configure the playback fade-in: ${messageOf(error)}`,
+        error,
+      ))
+    }
     this.#nextScheduledTime = this.#startTime
     this.#scheduledSamples = 0
     this.#sourceExhausted = false
@@ -277,6 +296,13 @@ export class WebAudioScheduler {
         'PCM blocks must contain equally sized, nonempty stereo channels.',
       )
     }
+    const gainNode = this.#gainNode
+    if (!gainNode) {
+      return new AudioSchedulerError(
+        'AUDIO_GRAPH_FAILURE',
+        'The playback gain node is unavailable.',
+      )
+    }
     const sampleEnd = this.#scheduledSamples + block.left.length
     const startTime = this.#startTime! + this.#scheduledSamples / this.sampleRate
     const endTime = this.#startTime! + sampleEnd / this.sampleRate
@@ -296,7 +322,7 @@ export class WebAudioScheduler {
       const node = context.createBufferSource()
       source = node
       node.buffer = buffer
-      node.connect(context.destination)
+      node.connect(gainNode)
       const generation = this.#generation
       node.onended = () => this.#handleSourceEnded(node, generation)
       this.#sources.add(node)
@@ -364,6 +390,12 @@ export class WebAudioScheduler {
     this.#sources.clear()
   }
 
+  #disconnectGain(): void {
+    const gainNode = this.#gainNode
+    this.#gainNode = null
+    gainNode?.disconnect()
+  }
+
   #clearTimer(): void {
     if (this.#timer !== null) {
       this.#timers.clearInterval(this.#timer)
@@ -378,12 +410,14 @@ export class WebAudioScheduler {
     this.#generation += 1
     this.#clearTimer()
     this.#stopSources()
+    this.#disconnectGain()
     this.#onError?.(error)
     return error
   }
 
   #finish(): void {
     this.#clearTimer()
+    this.#disconnectGain()
     this.#state = 'completed'
   }
 
@@ -392,6 +426,7 @@ export class WebAudioScheduler {
     this.#generation += 1
     this.#clearTimer()
     this.#stopSources()
+    this.#disconnectGain()
     this.#state = 'cancelled'
     this.#startTime = null
     this.#nextScheduledTime = null

@@ -4,6 +4,7 @@ import type {
   NormalizedNote,
   NormalizedScore,
 } from '../domain/types'
+import { ticksToNtscFrame } from '../domain/musicalTiming'
 import { compileAudioEvents } from './compileEvents'
 import { compileApuRegisterBatches } from './registerEvents'
 
@@ -108,6 +109,95 @@ describe('musical audio event compilation', () => {
       [0n, 'noteOn', 'burst'],
       [2n, 'noteOff', 'burst'],
     ])
+  })
+
+  it('starts a note exactly at the seek tick without synthesizing a duplicate attack', () => {
+    const result = compileAudioEvents(makeInput({
+      pulse1: [note('onset', 'pulse1-part', 96, 96, 69)],
+    }), 96)
+    expect(result.events.map(({ frame, kind, noteId }) => [frame, kind, noteId])).toEqual([
+      [0n, 'noteOn', 'onset'],
+      [30n, 'noteOff', 'onset'],
+    ])
+  })
+
+  it('does not restart a note at its exact ending tick', () => {
+    const result = compileAudioEvents(makeInput({
+      triangle: [note('ended', 'triangle-part', 96, 96, 48)],
+    }), 192)
+    expect(result.events.map(({ frame, kind, noteId }) => [frame, kind, noteId])).toEqual([
+      [0n, 'noteOff', 'ended'],
+    ])
+  })
+
+  it('gives a same-channel note at an exact boundary a fresh attack', () => {
+    const result = compileAudioEvents(makeInput({
+      pulse1: [
+        note('first', 'pulse1-part', 96, 96, 60),
+        note('second', 'pulse1-part', 192, 96, 62),
+      ],
+    }), 192)
+    expect(result.events.map(({ frame, kind, noteId }) => [frame, kind, noteId])).toEqual([
+      [0n, 'noteOn', 'second'],
+      [30n, 'noteOff', 'second'],
+    ])
+  })
+
+  it('restarts sustained notes on every active channel at one shared frame origin', () => {
+    const result = compileAudioEvents(makeInput({
+      pulse1: [note('p1', 'pulse1-part', 96, 384, 60)],
+      pulse2: [note('p2', 'pulse2-part', 96, 384, 62)],
+      triangle: [note('triangle', 'triangle-part', 96, 384, 48)],
+      noise: [note('noise', 'noise-part', 288, 24, 48)],
+    }), 300)
+    expect(result.valid).toBe(true)
+    expect(result.events.filter(({ kind }) => kind === 'noteOn').map(({ frame, channel, noteId }) =>
+      [frame, channel, noteId],
+    )).toEqual([
+      [0n, 'pulse1', 'p1'],
+      [0n, 'pulse2', 'p2'],
+      [0n, 'triangle', 'triangle'],
+      [0n, 'noise', 'noise'],
+    ])
+    expect(result.events.filter(({ kind }) => kind === 'noteOff').map(({ frame, channel }) =>
+      [frame, channel],
+    )).toEqual([
+      [2n, 'noise'],
+      [56n, 'pulse1'],
+      [56n, 'pulse2'],
+      [56n, 'triangle'],
+    ])
+  })
+
+  it('restarts an active noise burst with its hardware envelope and no stale retrigger termination', () => {
+    const result = compileAudioEvents(makeInput({
+      noise: [
+        note('burst-1', 'noise-part', 0, 12, 48),
+        note('burst-2', 'noise-part', 12, 24, 55),
+      ],
+    }), 6)
+    expect(result.events.map(({ frame, kind, noteId }) => [frame, kind, noteId])).toEqual([
+      [0n, 'noteOn', 'burst-1'],
+      [2n, 'noteOn', 'burst-2'],
+      [8n, 'noteOff', 'burst-2'],
+    ])
+    const registers = compileApuRegisterBatches(result, CHANNELS)
+    expect(registers.valid).toBe(true)
+    expect(registers.batches[0].writes).toContainEqual({ address: 0x400c, value: 10 })
+    expect(registers.batches[0].writes).toContainEqual({ address: 0x400e, value: 15 })
+    expect(registers.batches[0].writes).toContainEqual({ address: 0x400f, value: 0x08 })
+  })
+
+  it('preserves independent absolute-frame projections for future events after seeking', () => {
+    const startTick = 97
+    const eventTick = 144
+    const result = compileAudioEvents(makeInput({
+      pulse2: [note('future', 'pulse2-part', eventTick, 96, 62)],
+    }), startTick)
+    expect(result.valid).toBe(true)
+    expect(result.events[0].frame).toBe(
+      ticksToNtscFrame(eventTick, 120) - ticksToNtscFrame(startTick, 120),
+    )
   })
 
   it('rejects invalid playback ticks', () => {

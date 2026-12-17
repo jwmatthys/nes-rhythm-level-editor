@@ -1157,19 +1157,19 @@ The display must account for changing meters.
 
 ## 17. Editor Audio Playback
 
-### Phase 7C implementation boundary
+### Phase 7C and 7D transport
 
 Phase 7C connects Play and Stop to the production compiler, JSNES APU adapter,
-continuous PCM generator, and bounded Web Audio scheduler. Playback begins at
-the current playhead, which follows `AudioContext.currentTime` while audio is
-scheduled. Stop, natural completion, and errors restore the original starting
-tick. The playhead is transient and does not dirty the project or create
-undo/redo or recovery entries; historical saved playhead fields are ignored
-when opening and written as zero for compatibility.
+continuous PCM generator, and bounded Web Audio scheduler. Phase 7D adds active
+seeking from the timeline ruler. Playback and seeking use the transient
+playhead, which follows `AudioContext.currentTime` while audio is scheduled.
+Stop, natural completion, and errors restore the original starting tick,
+including after one or more seeks. Historical saved playhead fields are
+ignored when opening and written as zero for compatibility.
 
-Play/Stop transport does not provide Pause/Resume or seeking during playback.
-Mute/Solo, master volume, full editing locks, and migration of historical
-preview settings remain deferred.
+Play/Stop transport does not provide Pause/Resume. Mute/Solo, master volume,
+full editing locks, and migration of historical preview settings remain
+deferred.
 
 ### 17.1 Audio engine
 
@@ -1198,7 +1198,10 @@ for its APU emulation component.
 
 Users may position the playhead anywhere in the composition.
 
-Clicking the timeline ruler sets the playhead.
+Clicking the timeline ruler while stopped sets the playhead without starting
+audio. Clicking it during playback immediately cancels queued audio and
+continues playback from the selected tick. The ruler's existing tick mapping
+clamps pointer positions to the composition and rounds them to integer ticks.
 
 Pressing Play or Space begins playback from that position.
 
@@ -1206,7 +1209,27 @@ When Play begins inside a sustained note, restart it with a fresh attack and
 play only its remaining duration. Do not fast-forward the APU through earlier
 composition audio.
 
-Seeking while playback is active is not supported.
+Active seeking uses the same frame-relative compiler as Play from a stopped
+playhead. Sustained notes active at the destination restart with fresh attacks
+and retain their original ending frames. Notes that have ended do not restart;
+future events retain their absolute musical timing, and a rest stays silent
+until its next event. A seek to the composition end completes playback without
+scheduling zero-length audio.
+
+Every new playback stream, including a seek, ramps its output from silence to
+full level over 20 ms. The ramp spans the stream's contiguous audio buffers and
+does not add delay to the selected musical position.
+
+Every seek invalidates the previous playback generation, stops its queued
+sources, and discards its scheduler and PCM generator before starting the new
+stream. Rapid seeks replace one another; stale timers, source callbacks,
+animation callbacks, and initialization promises cannot restart or stop the
+latest stream. A failed seek stops playback, reports one nonblocking error,
+and restores the original playback start.
+
+Seeking immediately moves only the transient playhead. It does not modify
+project data, create Undo/Redo entries or recovery snapshots, or affect either
+export format.
 
 ### 17.4 Playhead movement
 
@@ -1214,8 +1237,11 @@ During playback:
 
 - The playhead follows elapsed audio time using `AudioContext.currentTime`,
   including the scheduler's initial lead time.
-- Position updates derive from the fixed tempo and original starting tick,
+- After a seek, a new scheduled audio start time and selected tick establish
+  the position origin. Updates derive from the fixed tempo and that origin,
   rather than accumulated animation-frame intervals.
+- The original tick captured by Play remains unchanged by all seeks and is
+  restored by Stop, natural completion, and errors.
 - The position is clamped to the composition duration.
 - The timeline remains stationary initially.
 - Scrolling begins when the playhead approaches the right edge.

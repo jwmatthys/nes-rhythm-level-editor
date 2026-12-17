@@ -41,6 +41,18 @@ const CHANNELS: NESChannelConfiguration = {
   },
 }
 
+const SEEK_SCORE: NormalizedScore = {
+  ...SCORE,
+  parts: [{
+    ...SCORE.parts[0],
+    notes: [
+      { id: 'sustain', sourcePartId: 'lead', onsetTick: 96, durationTicks: 288, midiPitch: 60 },
+      { id: 'future', sourcePartId: 'lead', onsetTick: 960, durationTicks: 96, midiPitch: 62 },
+    ],
+  }],
+  timing: { ...SCORE.timing, durationTicks: 1200 },
+}
+
 class FakePcmSource implements PcmBlockSource {
   readonly sampleRate: number
   readonly durationFrames: number
@@ -151,6 +163,17 @@ class FakeAudioContext implements PlaybackAudioContext {
     const source = new FakeBufferSource()
     this.sources.push(source)
     return source
+  }
+
+  createGain(): GainNode {
+    return {
+      gain: {
+        setValueAtTime() {},
+        linearRampToValueAtTime() {},
+      },
+      connect: () => this.destination,
+      disconnect() {},
+    } as unknown as GainNode
   }
 
   addEventListener(_type: 'statechange', callback: EventListener): void {
@@ -309,6 +332,218 @@ describe('basic playback transport', () => {
       [45n, 'noteOff', 'later'],
     ])
     harness.controller.dispose()
+  })
+
+  it('seeks into a rest and schedules no note attack until the next event', async () => {
+    const restScore: NormalizedScore = {
+      ...SCORE,
+      parts: [{
+        ...SCORE.parts[0],
+        notes: [
+          { id: 'early', sourcePartId: 'lead', onsetTick: 0, durationTicks: 24, midiPitch: 60 },
+          { id: 'later', sourcePartId: 'lead', onsetTick: 192, durationTicks: 48, midiPitch: 62 },
+        ],
+      }],
+    }
+    const harness = createHarness({ score: restScore })
+    await harness.controller.play(harness.snapshot, 0)
+    expect(harness.controller.seek(96)).toBe(true)
+    expect(harness.controller.state).toBe('playing')
+    expect(harness.positions.at(-1)).toBe(96)
+    expect(harness.compilations[1].events.map(({ frame, kind, noteId }) =>
+      [frame, kind, noteId],
+    )).toEqual([
+      [30n, 'noteOn', 'later'],
+      [45n, 'noteOff', 'later'],
+    ])
+    harness.controller.dispose()
+  })
+
+  it('rebuilds playback at each seek and preserves the original start and note endings', async () => {
+    const harness = createHarness({ score: SEEK_SCORE })
+    await harness.controller.play(harness.snapshot, 192)
+    const originalSources = [...harness.context.sources]
+    const staleFrame = [...harness.animationFrames.callbacks.values()][0]
+    const staleSourceEnded = originalSources[0].onended
+    const stalePump = [...harness.timers.callbacks.values()][0]
+
+    expect(harness.controller.seek(240)).toBe(true)
+    expect(harness.controller.state).toBe('playing')
+    expect(harness.positions).toEqual([240])
+    expect(originalSources.every((source) => source.stopped)).toBe(true)
+    expect(harness.context.closeCount).toBe(0)
+    expect(harness.compilations[1].events.map(({ frame, kind, noteId }) =>
+      [frame, kind, noteId],
+    )).toEqual([
+      [0n, 'noteOn', 'sustain'],
+      [45n, 'noteOff', 'sustain'],
+      [225n, 'noteOn', 'future'],
+      [256n, 'noteOff', 'future'],
+    ])
+
+    const seekStartTime = harness.context.sources[originalSources.length]?.startTime
+    expect(seekStartTime).toBeCloseTo(harness.context.currentTime + 0.02)
+    staleFrame?.(0)
+    staleSourceEnded?.(new Event('ended'))
+    stalePump?.()
+    expect(harness.controller.state).toBe('playing')
+    expect(harness.positions).toEqual([240])
+
+    harness.context.currentTime = seekStartTime! + 0.625
+    harness.animationFrames.flushOne()
+    expect(harness.positions.at(-1)).toBe(360)
+
+    expect(harness.controller.seek(960)).toBe(true)
+    expect(harness.positions.at(-1)).toBe(960)
+    expect(harness.compilations[2].events.map(({ frame, kind, noteId }) =>
+      [frame, kind, noteId],
+    )).toEqual([
+      [0n, 'noteOn', 'future'],
+      [31n, 'noteOff', 'future'],
+    ])
+    harness.controller.stop()
+    expect(harness.positions.at(-1)).toBe(192)
+    expect(harness.context.closeCount).toBe(1)
+  })
+
+  it('supports backward, repeated, same-position, and zero seeks without overlapping sources', async () => {
+    const harness = createHarness({ score: SEEK_SCORE })
+    await harness.controller.play(harness.snapshot, 192)
+    for (const tick of [960, 96, 96, 0]) {
+      const previousSources = [...harness.context.sources]
+      expect(harness.controller.seek(tick)).toBe(true)
+      expect(harness.positions.at(-1)).toBe(tick)
+      expect(previousSources.every((source) => source.stopped)).toBe(true)
+      expect(harness.controller.state).toBe('playing')
+    }
+    expect(harness.compilations).toHaveLength(5)
+    expect(harness.controller.seek(Number.NaN)).toBe(false)
+    expect(harness.controller.seek(-1)).toBe(false)
+    expect(harness.controller.seek(SEEK_SCORE.timing.durationTicks + 1)).toBe(false)
+    expect(harness.controller.state).toBe('playing')
+    expect(harness.notices.map((notice) =>
+      notice.severity === 'error' ? notice.code : null,
+    )).toEqual([
+      'INVALID_SEEK_TICK',
+      'INVALID_SEEK_TICK',
+      'INVALID_SEEK_TICK',
+    ])
+    harness.controller.stop()
+    expect(harness.positions.at(-1)).toBe(192)
+  })
+
+  it('uses the latest seek requested while AudioContext is resuming', async () => {
+    const harness = createHarness({ score: SEEK_SCORE })
+    let releaseResume!: () => void
+    harness.context.resumeGate = new Promise<void>((resolve) => { releaseResume = resolve })
+    const starting = harness.controller.play(harness.snapshot, 0)
+    expect(harness.controller.state).toBe('starting')
+
+    expect(harness.controller.seek(576)).toBe(true)
+    expect(harness.controller.seek(960)).toBe(true)
+    expect(harness.positions).toEqual([576, 960])
+    releaseResume()
+    await starting
+
+    expect(harness.controller.state).toBe('playing')
+    expect(harness.compilations).toHaveLength(1)
+    expect(harness.compilations[0].events).toEqual([
+      expect.objectContaining({ frame: 0n, kind: 'noteOn', noteId: 'future' }),
+      expect.objectContaining({ frame: 31n, kind: 'noteOff', noteId: 'future' }),
+    ])
+    harness.controller.stop()
+    expect(harness.positions.at(-1)).toBe(0)
+  })
+
+  it('lets Stop cancel seek startup and prevents the pending resume from reviving audio', async () => {
+    const harness = createHarness({ score: SEEK_SCORE })
+    let releaseResume!: () => void
+    harness.context.resumeGate = new Promise<void>((resolve) => { releaseResume = resolve })
+    const starting = harness.controller.play(harness.snapshot, 192)
+
+    expect(harness.controller.seek(576)).toBe(true)
+    harness.controller.stop()
+    releaseResume()
+    await starting
+
+    expect(harness.controller.state).toBe('stopped')
+    expect(harness.context.sources).toHaveLength(0)
+    expect(harness.context.closeCount).toBe(1)
+    expect(harness.positions).toEqual([576, 192])
+    expect(harness.notices).toHaveLength(0)
+  })
+
+  it('disposes safely during seek startup without restoring or reviving playback', async () => {
+    const harness = createHarness({ score: SEEK_SCORE })
+    let releaseResume!: () => void
+    harness.context.resumeGate = new Promise<void>((resolve) => { releaseResume = resolve })
+    const starting = harness.controller.play(harness.snapshot, 192)
+
+    expect(harness.controller.seek(960)).toBe(true)
+    harness.controller.dispose()
+    releaseResume()
+    await starting
+
+    expect(harness.controller.state).toBe('stopped')
+    expect(harness.context.sources).toHaveLength(0)
+    expect(harness.context.closeCount).toBe(1)
+    expect(harness.positions).toEqual([960])
+  })
+
+  it('restores the original start after natural completion of a sought excerpt', async () => {
+    const shortScore: NormalizedScore = {
+      ...SCORE,
+      parts: [],
+      timing: { ...SCORE.timing, durationTicks: 48 },
+    }
+    const harness = createHarness({
+      score: shortScore,
+      channels: {
+        ...CHANNELS,
+        pulse1: { ...CHANNELS.pulse1, assignedPartId: null },
+      },
+    })
+    await harness.controller.play(harness.snapshot, 0)
+    const oldSourceCount = harness.context.sources.length
+    expect(harness.controller.seek(24)).toBe(true)
+    const soughtSources = harness.context.sources.slice(oldSourceCount)
+    expect(harness.compilations.at(-1)?.durationFrames).toBe(7n)
+    expect(soughtSources).toHaveLength(3)
+    soughtSources.forEach((source) => source.finish())
+    harness.animationFrames.flushOne()
+
+    expect(harness.controller.state).toBe('stopped')
+    expect(harness.positions).toEqual([24, 0])
+    expect(harness.notices).toHaveLength(0)
+  })
+
+  it('completes at a seek to the composition end and restores the original position', async () => {
+    const harness = createHarness({ score: SEEK_SCORE })
+    await harness.controller.play(harness.snapshot, 192)
+    expect(harness.controller.seek(SEEK_SCORE.timing.durationTicks)).toBe(true)
+    expect(harness.controller.state).toBe('stopped')
+    expect(harness.positions).toEqual([
+      SEEK_SCORE.timing.durationTicks,
+      192,
+    ])
+    expect(harness.context.sources.every((source) => source.stopped)).toBe(true)
+    expect(harness.context.closeCount).toBe(1)
+    expect(harness.notices).toHaveLength(0)
+  })
+
+  it('stops safely and restores the original start when seek scheduling fails', async () => {
+    const harness = createHarness({ score: SEEK_SCORE })
+    await harness.controller.play(harness.snapshot, 192)
+    harness.context.failCreateBuffer = true
+
+    expect(harness.controller.seek(240)).toBe(false)
+    expect(harness.controller.state).toBe('stopped')
+    expect(harness.positions.at(-1)).toBe(192)
+    expect(harness.context.sources.every((source) => source.stopped)).toBe(true)
+    expect(harness.context.closeCount).toBe(1)
+    expect(harness.notices).toMatchObject([
+      { severity: 'error', code: 'AUDIO_SCHEDULER_FAILED' },
+    ])
   })
 
   it('does not create audio when Play is requested at the composition end', async () => {

@@ -840,9 +840,10 @@ Define an audio engine interface supporting:
 
 The UI must not depend directly on JSNES internals.
 
-Phase 7C provides a basic Play/Stop controller over the Phase 7B compilation,
-PCM generation, JSNES adapter, and Web Audio scheduling layers. Pause, active
-seeking, master volume, and Mute/Solo playback integration remain deferred.
+Phase 7C provides Play/Stop over the Phase 7B compilation, PCM generation,
+JSNES adapter, and Web Audio scheduling layers. Phase 7D extends the same
+controller with active ruler seeking. Pause, master volume, and Mute/Solo
+playback integration remain deferred.
 
 ### 12.3 APU emulation
 
@@ -884,8 +885,12 @@ Avoid accumulated timing drift.
 Phase 7B uses bounded, contiguous `AudioBufferSourceNode` buffers. The default
 buffer size is three NTSC frames, with a 150 ms queue target and a 200 ms
 maximum. Buffer start times derive from cumulative sample counts, not rounded
-frame durations. Sample-rate mismatch, queue overflow, context suspension or
-closure, and missed scheduling deadlines are reported as explicit errors.
+frame durations. A stream-level `GainNode` applies a single 20 ms linear fade
+from silence at its scheduled origin; it is shared across every buffer in that
+stream, so the fade is not repeated at buffer boundaries. Each seek creates a
+fresh stream and ramp without shifting the audio-clock origin. Sample-rate
+mismatch, queue overflow, context suspension or closure, and missed scheduling
+deadlines are reported as explicit errors.
 
 An AudioWorklet backend is not part of Phase 7B.
 
@@ -893,20 +898,36 @@ Keep audio generation independent of React rendering frequency.
 
 ### 12.6 Seeking
 
-Active seeking is not implemented. Starting playback while stopped at a
-nonzero playhead compiles a frame-relative schedule without advancing the APU
-through earlier audio. Notes active at that position retrigger at frame zero
-and retain their original ending frames.
+The Phase 7D controller retains a stable composition snapshot and the original
+playback start. An active ruler seek invalidates the current playback
+generation, cancels and disposes its scheduler and PCM generator, and
+recompiles from the selected absolute tick using `compileAudioEvents`.
+It reuses the running `AudioContext`, starts a new bounded schedule
+immediately, and establishes a new audio-clock origin from the scheduler's
+scheduled start time. It does not fast-forward the APU through earlier audio
+or reconstruct historical envelope phases.
 
-Reconstructing channel state during playback remains deferred.
+The compiler emits frame-zero attacks for pitched notes active at the
+destination and preserves their original note-off frames. Noise bursts are
+restarted only while their absolute burst interval remains active; existing
+hardware-envelope register writes and later retrigger precedence are retained.
+Exact note onsets use their normal event, exact endings are no longer active,
+and future events continue to use independently projected absolute frames.
+Trailing rests remain scheduled through the original composition end.
 
-When playback begins inside a sustained note:
+The playhead follows the new tick and audio-time origin. The original start
+captured by Play is never changed by a seek and remains the restoration point
+for Stop, natural completion, or an error. A seek to the composition end
+completes immediately without scheduling an empty stream. Positions from the
+ruler are clamped to the composition and rounded to integer ticks; invalid
+direct API positions are rejected.
 
-- Determine which note is active.
-- Restore its pitch and instrument settings.
-- Continue for the remaining duration.
-
-Do not wait until the next note onset.
+Rapid seeks are synchronous once playback is active. Generation checks make
+stale scheduler, source-ended, timer, and animation-frame callbacks inert.
+While the initial `AudioContext.resume()` is pending, seeks replace the
+pending destination; only the latest valid destination is compiled after
+resume. A seek initialization failure cancels resources, stops playback,
+restores the original start, and emits one structured notice.
 
 ### 12.7 Playback state
 
@@ -914,15 +935,17 @@ The Phase 7C controller tracks stopped, starting, playing, and stopping
 transport states. The Phase 7B scheduler separately tracks idle, running,
 completed, cancelled, failed, and disposed resource states.
 
-The basic transport supports:
+The transport supports:
 
 - Stopped.
 - Starting.
 - Playing.
 - Stopping.
 
-It captures the starting tick for Stop, natural completion, and error
-recovery. There is no Pause or Resume state.
+It captures the original starting tick once per Play operation. Seeking changes
+only the active audio/playhead origin; it does not change the restoration tick
+for Stop, natural completion, or error recovery. There is no Pause or Resume
+state.
 
 Stop returns to that position.
 
@@ -972,11 +995,12 @@ NES ROM where practical.
 Do not assume that correct event timestamps guarantee identical
 audible latency.
 
-Phase 7C tests verify compilation from a frame-relative playhead, transport
-startup and cancellation, audio-clock-driven position updates, final-buffer
-completion, error recovery, and resource cleanup. Active seeking,
-pause/resume, actual audible playback, and cross-platform desktop acceptance
-remain outstanding.
+Phase 7C and 7D tests verify frame-relative compilation, active note
+retriggering and original note endings, queue cancellation, audio-clock
+reanchoring, rapid seek generations, completion, error recovery, and resource
+cleanup. The user manually confirmed Phase 7C audible output and Play/Stop,
+mid-note startup, completion, and restoration behavior. Audible seeking and
+cross-platform desktop acceptance still require manual verification.
 
 ---
 
@@ -1740,9 +1764,9 @@ Implementation should proceed through independently verifiable phases.
 - Phase 7B production audio compilation and scheduling: complete.
 - Phase 7C basic Play/Stop transport and UI integration: complete.
 
-Phase 7D and later playback work is not started. Deferred work includes
-Pause/Resume, seeking during playback, Mute/Solo integration and persistence
-migration, master volume, full editing locks, and additional desktop audio
+Phase 7D active seeking is implemented. Phase 7E and later work remains
+deferred, including Pause/Resume, Mute/Solo integration and persistence
+migration, master volume, full editing locks, and cross-platform desktop audio
 acceptance.
 
 ### Phase 8: JSON export

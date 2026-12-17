@@ -113,7 +113,7 @@ function Ruler({
       className="timeline-ruler"
       data-testid="timeline-ruler"
       role="img"
-      aria-label={`Musical ruler. ${position}. Click to move the playhead.`}
+      aria-label={`Musical ruler. ${position}. Click to move or seek the playhead.`}
       viewBox={`0 0 ${Math.max(viewport.viewportWidth, 1)} ${RULER_HEIGHT}`}
       preserveAspectRatio="none"
       onClick={setFromPointer}
@@ -609,9 +609,12 @@ export function EditorWorkspace({
   }, [maxScroll, viewport.scrollX, scrollbarContentWidth])
 
   function setPlayhead(tick: number) {
-    const state = playbackController.current?.state
-    if (state !== undefined && state !== 'stopped') return
-    dispatch({ type: 'set-playhead', tick })
+    const transport = playbackController.current
+    if (transport?.state === 'playing' || transport?.state === 'starting') {
+      transport.seek(tick)
+    } else if (transport?.state === 'stopped') {
+      dispatch({ type: 'set-playhead', tick })
+    }
   }
 
   function play() {

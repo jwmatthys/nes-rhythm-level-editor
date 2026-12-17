@@ -24,6 +24,7 @@ export type PlaybackNotice =
 export type PlaybackErrorCode =
   | 'INVALID_COMPOSITION'
   | 'INVALID_START_TICK'
+  | 'INVALID_SEEK_TICK'
   | 'AUDIO_UNSUPPORTED'
   | 'AUDIO_CONTEXT_CREATE_FAILED'
   | 'AUDIO_CONTEXT_RESUME_FAILED'
@@ -102,7 +103,9 @@ export class PlaybackController {
   #context: PlaybackAudioContext | null = null
   #generator: PcmBlockSource | null = null
   #scheduler: WebAudioScheduler | null = null
+  #snapshot: PlaybackSnapshot | null = null
   #startingTick: number | null = null
+  #originTick: number | null = null
   #playbackStartTime: number | null = null
   #durationTicks = 0
   #tempo = 120
@@ -124,6 +127,7 @@ export class PlaybackController {
 
     const generation = ++this.#generation
     this.#startingTick = startTick
+    this.#originTick = startTick
     this.#lastPositionTick = startTick
     this.#tempo = snapshot.tempo
     this.#durationTicks = snapshot.score.timing.durationTicks
@@ -147,19 +151,8 @@ export class PlaybackController {
           cause,
         )
       }
-      const compilation = compileAudioEvents({
-        score: stableSnapshot.score,
-        tempo: stableSnapshot.tempo,
-        channels: stableSnapshot.channels,
-      }, startTick)
-      if (!compilation.valid || compilation.durationFrames === null) {
-        const detail = compilation.diagnostics.map(({ message }) => message).join(' ')
-        throw new PlaybackError(
-          'COMPILATION_FAILED',
-          detail || 'The composition could not be compiled for audio playback.',
-          compilation.diagnostics,
-        )
-      }
+      this.#snapshot = stableSnapshot
+      const compilation = this.#compileAt(stableSnapshot, startTick)
       if (startTick === stableSnapshot.score.timing.durationTicks) {
         this.#finishWithoutPlayback(generation, {
           severity: 'info',
@@ -202,75 +195,81 @@ export class PlaybackController {
           'The audio context is suspended. Use Play again to retry.',
         )
       }
-
-      const generatorFactory = this.#options.generatorFactory ??
-        ((events, channels, sampleRate) => new PcmGenerator(events, channels, sampleRate))
-      let generator: PcmBlockSource
-      try {
-        generator = generatorFactory(
-          compilation,
-          stableSnapshot.channels,
-          context.sampleRate,
-        )
-      } catch (cause) {
-        throw new PlaybackError(
-          'PCM_GENERATION_FAILED',
-          cause instanceof AudioGenerationError
-            ? compilationMessage(cause)
-            : `Could not initialize NES audio generation: ${messageOf(cause)}`,
-          cause,
-        )
+      const destinationTick = this.#originTick ?? startTick
+      if (destinationTick === stableSnapshot.score.timing.durationTicks) {
+        this.#complete(generation)
+        return
       }
-      this.#generator = generator
-      let scheduler: WebAudioScheduler
-      try {
-        scheduler = new WebAudioScheduler(context, generator, {
-          ...this.#options.schedulerOptions,
-          onError: (error) => this.#handleSchedulerError(generation, error),
-        })
-      } catch (cause) {
-        throw new PlaybackError(
-          'AUDIO_SCHEDULER_FAILED',
-          `Could not initialize the audio scheduler: ${messageOf(cause)}`,
-          cause,
-        )
-      }
-      this.#scheduler = scheduler
-      this.#generator = null
-
-      const schedulingError = scheduler.start()
-      if (schedulingError) {
-        throw new PlaybackError(
-          'AUDIO_SCHEDULER_FAILED',
-          schedulingError.message,
-          schedulingError,
-        )
-      }
-      if (!this.#isCurrent(generation)) return
-      const startTime = scheduler.scheduledStartTime
-      if (startTime === null) {
-        throw new PlaybackError(
-          'AUDIO_SCHEDULER_FAILED',
-          'The audio scheduler did not provide a playback start time.',
-        )
-      }
-      this.#playbackStartTime = startTime
-      this.#setState('playing')
-      this.#requestPositionFrame(generation)
+      const destinationCompilation = destinationTick === startTick
+        ? compilation
+        : this.#compileAt(stableSnapshot, destinationTick)
+      this.#startStream(generation, stableSnapshot, destinationCompilation, context)
     } catch (cause) {
       if (!this.#isCurrent(generation)) return
-      const error = cause instanceof PlaybackError
-        ? cause
-        : cause instanceof AudioSchedulerError
-          ? new PlaybackError('AUDIO_SCHEDULER_FAILED', cause.message, cause)
-          : cause instanceof AudioGenerationError
-            ? new PlaybackError('PCM_GENERATION_FAILED', compilationMessage(cause), cause)
-            : new PlaybackError(
-              'INVALID_COMPOSITION',
-              `Could not start playback: ${messageOf(cause)}`,
-              cause,
-            )
-      this.#fail(generation, error)
+      this.#fail(generation, this.#toPlaybackError(cause))
+    }
+  }
+
+  seek(destinationTick: number): boolean {
+    if (this.#disposed || this.#state === 'stopped' || this.#state === 'stopping') {
+      return false
+    }
+    if (!isValidTick(destinationTick) || destinationTick > this.#durationTicks) {
+      this.#options.onNotice({
+        severity: 'error',
+        code: 'INVALID_SEEK_TICK',
+        message: 'The seek position must be a valid tick within the composition.',
+      })
+      return false
+    }
+    if (this.#state === 'starting') {
+      this.#originTick = destinationTick
+      this.#publishPosition(destinationTick)
+      if (destinationTick === this.#durationTicks) this.#complete(this.#generation)
+      return true
+    }
+
+    const snapshot = this.#snapshot
+    const context = this.#context
+    if (!snapshot || !context) {
+      this.#fail(this.#generation, new PlaybackError(
+        'INVALID_COMPOSITION',
+        'The active composition is unavailable for seeking.',
+      ))
+      return false
+    }
+
+    const generation = ++this.#generation
+    this.#originTick = destinationTick
+    this.#publishPosition(destinationTick)
+    if (destinationTick === this.#durationTicks) {
+      this.#complete(generation)
+      return true
+    }
+
+    this.#releaseStream()
+    this.#playbackStartTime = null
+    try {
+      if (context.state === 'closed') {
+        throw new PlaybackError(
+          'AUDIO_CONTEXT_CLOSED',
+          'The audio context closed before seeking could start.',
+        )
+      }
+      if (context.state !== 'running') {
+        throw new PlaybackError(
+          'AUDIO_CONTEXT_SUSPENDED',
+          'The audio context is suspended. Use Play again to retry.',
+        )
+      }
+      const compilation = this.#compileAt(snapshot, destinationTick)
+      this.#startStream(generation, snapshot, compilation, context)
+      return this.#isCurrent(generation)
+    } catch (cause) {
+      if (this.#isCurrent(generation)) {
+        this.#fail(generation, this.#toPlaybackError(cause))
+      }
+      return false
     }
   }
 
@@ -284,6 +283,8 @@ export class PlaybackController {
       this.#publishPosition(startingTick)
     }
     this.#startingTick = null
+    this.#originTick = null
+    this.#snapshot = null
     this.#playbackStartTime = null
     this.#lastPositionTick = null
     this.#setState('stopped')
@@ -295,6 +296,8 @@ export class PlaybackController {
     const generation = ++this.#generation
     this.#releaseResources(generation)
     this.#startingTick = null
+    this.#originTick = null
+    this.#snapshot = null
     this.#playbackStartTime = null
     this.#lastPositionTick = null
     this.#state = 'stopped'
@@ -313,7 +316,10 @@ export class PlaybackController {
   #finishWithoutPlayback(generation: number, notice: PlaybackNotice): void {
     if (!this.#isCurrent(generation)) return
     const startingTick = this.#startingTick
+    this.#releaseResources(generation)
     this.#startingTick = null
+    this.#originTick = null
+    this.#snapshot = null
     this.#lastPositionTick = null
     this.#setState('stopped')
     if (startingTick !== null) this.#publishPosition(startingTick)
@@ -323,11 +329,13 @@ export class PlaybackController {
   #requestPositionFrame(generation: number): void {
     if (!this.#isCurrent(generation) || this.#state !== 'playing') return
     try {
-      this.#animationFrame = (this.#options.animationFrames ?? DEFAULT_ANIMATION_FRAMES)
+      let handle = 0
+      handle = (this.#options.animationFrames ?? DEFAULT_ANIMATION_FRAMES)
         .request(() => {
-          this.#animationFrame = null
+          if (this.#animationFrame === handle) this.#animationFrame = null
           this.#updatePosition(generation)
         })
+      this.#animationFrame = handle
     } catch (cause) {
       this.#fail(generation, new PlaybackError(
         'AUDIO_UNSUPPORTED',
@@ -377,7 +385,7 @@ export class PlaybackController {
     }
     const elapsedSeconds = Math.max(0, context.currentTime - this.#playbackStartTime)
     const elapsedTicks = Math.floor(elapsedSeconds * this.#tempo * 96 / 60)
-    const tick = Math.min(this.#durationTicks, this.#startingTick! + elapsedTicks)
+    const tick = Math.min(this.#durationTicks, this.#originTick! + elapsedTicks)
     if (tick !== this.#lastPositionTick) this.#publishPosition(tick)
     this.#requestPositionFrame(generation)
   }
@@ -395,6 +403,8 @@ export class PlaybackController {
     this.#releaseResources(nextGeneration)
     if (startingTick !== null) this.#publishPosition(startingTick)
     this.#startingTick = null
+    this.#originTick = null
+    this.#snapshot = null
     this.#playbackStartTime = null
     this.#lastPositionTick = null
     this.#setState('stopped')
@@ -422,6 +432,8 @@ export class PlaybackController {
     this.#releaseResources(nextGeneration)
     if (startingTick !== null) this.#publishPosition(startingTick)
     this.#startingTick = null
+    this.#originTick = null
+    this.#snapshot = null
     this.#playbackStartTime = null
     this.#lastPositionTick = null
     this.#setState('stopped')
@@ -433,19 +445,7 @@ export class PlaybackController {
   }
 
   #releaseResources(generation: number): void {
-    if (this.#animationFrame !== null) {
-      (this.#options.animationFrames ?? DEFAULT_ANIMATION_FRAMES)
-        .cancel(this.#animationFrame)
-      this.#animationFrame = null
-    }
-    const scheduler = this.#scheduler
-    this.#scheduler = null
-    if (scheduler) {
-      scheduler.cancel()
-      scheduler.dispose()
-    }
-    this.#generator?.dispose()
-    this.#generator = null
+    this.#releaseStream()
     const context = this.#context
     this.#context = null
     if (context && context.state !== 'closed' && !this.#closingContexts.has(context)) {
@@ -459,5 +459,114 @@ export class PlaybackController {
         })
       })
     }
+  }
+
+  #releaseStream(): void {
+    if (this.#animationFrame !== null) {
+      (this.#options.animationFrames ?? DEFAULT_ANIMATION_FRAMES)
+        .cancel(this.#animationFrame)
+      this.#animationFrame = null
+    }
+    const scheduler = this.#scheduler
+    this.#scheduler = null
+    if (scheduler) {
+      scheduler.cancel()
+      scheduler.dispose()
+    }
+    this.#generator?.dispose()
+    this.#generator = null
+  }
+
+  #compileAt(snapshot: PlaybackSnapshot, startTick: number) {
+    const compilation = compileAudioEvents({
+      score: snapshot.score,
+      tempo: snapshot.tempo,
+      channels: snapshot.channels,
+    }, startTick)
+    if (!compilation.valid || compilation.durationFrames === null) {
+      const detail = compilation.diagnostics.map(({ message }) => message).join(' ')
+      throw new PlaybackError(
+        'COMPILATION_FAILED',
+        detail || 'The composition could not be compiled for audio playback.',
+        compilation.diagnostics,
+      )
+    }
+    return compilation
+  }
+
+  #startStream(
+    generation: number,
+    snapshot: PlaybackSnapshot,
+    compilation: ReturnType<typeof compileAudioEvents>,
+    context: PlaybackAudioContext,
+  ): void {
+    const generatorFactory = this.#options.generatorFactory ??
+      ((events, channels, sampleRate) => new PcmGenerator(events, channels, sampleRate))
+    try {
+      this.#generator = generatorFactory(
+        compilation,
+        snapshot.channels,
+        context.sampleRate,
+      )
+    } catch (cause) {
+      throw new PlaybackError(
+        'PCM_GENERATION_FAILED',
+        cause instanceof AudioGenerationError
+          ? compilationMessage(cause)
+          : `Could not initialize NES audio generation: ${messageOf(cause)}`,
+        cause,
+      )
+    }
+
+    let scheduler: WebAudioScheduler
+    try {
+      scheduler = new WebAudioScheduler(context, this.#generator, {
+        ...this.#options.schedulerOptions,
+        onError: (error) => this.#handleSchedulerError(generation, error),
+      })
+    } catch (cause) {
+      throw new PlaybackError(
+        'AUDIO_SCHEDULER_FAILED',
+        `Could not initialize the audio scheduler: ${messageOf(cause)}`,
+        cause,
+      )
+    }
+    this.#scheduler = scheduler
+    this.#generator = null
+
+    const schedulingError = scheduler.start()
+    if (schedulingError) {
+      throw new PlaybackError(
+        'AUDIO_SCHEDULER_FAILED',
+        schedulingError.message,
+        schedulingError,
+      )
+    }
+    if (!this.#isCurrent(generation)) return
+    const startTime = scheduler.scheduledStartTime
+    if (startTime === null) {
+      throw new PlaybackError(
+        'AUDIO_SCHEDULER_FAILED',
+        'The audio scheduler did not provide a playback start time.',
+      )
+    }
+    this.#playbackStartTime = startTime
+    if (this.#state === 'starting') this.#setState('playing')
+    this.#requestPositionFrame(generation)
+  }
+
+  #toPlaybackError(cause: unknown): PlaybackError {
+    if (cause instanceof PlaybackError) return cause
+    if (cause instanceof AudioSchedulerError) {
+      return new PlaybackError('AUDIO_SCHEDULER_FAILED', cause.message, cause)
+    }
+    if (cause instanceof AudioGenerationError) {
+      return new PlaybackError('PCM_GENERATION_FAILED', compilationMessage(cause), cause)
+    }
+    return new PlaybackError(
+      'INVALID_COMPOSITION',
+      `Could not start playback: ${messageOf(cause)}`,
+      cause,
+    )
   }
 }

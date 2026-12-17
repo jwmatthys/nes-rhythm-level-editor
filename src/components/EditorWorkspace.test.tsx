@@ -91,6 +91,17 @@ class TestAudioContext implements PlaybackAudioContext {
     return source
   }
 
+  createGain(): GainNode {
+    return {
+      gain: {
+        setValueAtTime() {},
+        linearRampToValueAtTime() {},
+      },
+      connect: () => this.destination,
+      disconnect() {},
+    } as unknown as GainNode
+  }
+
   addEventListener(_type: 'statechange', listener: EventListener): void {
     this.#listeners.add(listener)
   }
@@ -393,15 +404,31 @@ describe('EditorWorkspace', () => {
     expect(stop.disabled).toBe(false)
     expect(context.sources.length).toBeGreaterThan(0)
     expect(project.getSnapshot().session.playheadTick).toBe(96)
+    const revision = project.getSnapshot().revision
+    const undoStack = project.getSnapshot().session.undoStack
+    const initialSources = [...context.sources]
 
     view.rerender(
       <EditorWorkspace score={score} projectSession={project} playbackOptions={options} />,
     )
     expect(context.sources.length).toBeGreaterThan(0)
-    fireEvent.click(screen.getByTestId('timeline-ruler'), { clientX: 400, clientY: 15 })
-    expect(project.getSnapshot().session.playheadTick).toBe(96)
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('timeline-ruler'), { clientX: 400, clientY: 15 })
+    })
+    const forwardTick = project.getSnapshot().session.playheadTick
+    expect(forwardTick).toBeGreaterThan(96)
+    expect(initialSources.every((source) => source.stopped)).toBe(true)
+    expect(project.getSnapshot().revision).toBe(revision)
+    expect(project.getSnapshot().session.undoStack).toBe(undoStack)
+    const forwardSources = [...context.sources].slice(initialSources.length)
 
-    fireEvent.click(screen.getByRole('button', { name: 'Stop' }))
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('timeline-ruler'), { clientX: 100, clientY: 15 })
+    })
+    expect(project.getSnapshot().session.playheadTick).toBeLessThan(forwardTick)
+    expect(forwardSources.every((source) => source.stopped)).toBe(true)
+
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Stop' })) })
     expect(project.getSnapshot().session.playheadTick).toBe(96)
     expect(context.sources.every((source) => source.stopped)).toBe(true)
   })

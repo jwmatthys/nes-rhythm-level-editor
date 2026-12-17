@@ -78,8 +78,10 @@ class FakeSource implements AudioBufferSourcePort {
   startTime: number | null = null
   stopped = false
   disconnectCount = 0
+  connectedTo: AudioNode | null = null
 
   connect(destination: AudioNode): unknown {
+    this.connectedTo = destination
     return destination
   }
 
@@ -100,6 +102,27 @@ class FakeSource implements AudioBufferSourcePort {
   }
 }
 
+class FakeGain {
+  readonly events: { type: 'set' | 'ramp'; value: number; time: number }[] = []
+  disconnectCount = 0
+  readonly gain = {
+    setValueAtTime: (value: number, time: number) => {
+      this.events.push({ type: 'set', value, time })
+    },
+    linearRampToValueAtTime: (value: number, time: number) => {
+      this.events.push({ type: 'ramp', value, time })
+    },
+  }
+
+  connect(destination: AudioNode): unknown {
+    return destination
+  }
+
+  disconnect(): void {
+    this.disconnectCount += 1
+  }
+}
+
 class FakeContext implements AudioContextPort {
   currentTime = 0
   readonly sampleRate: number
@@ -107,8 +130,10 @@ class FakeContext implements AudioContextPort {
   readonly destination = {} as AudioNode
   readonly sources: FakeSource[] = []
   readonly buffers: FakeBuffer[] = []
+  readonly gains: FakeGain[] = []
   readonly #stateListeners = new Set<EventListener>()
   failCreateBuffer = false
+  failCreateGain = false
 
   constructor(sampleRate = 48_000) {
     this.sampleRate = sampleRate
@@ -125,6 +150,13 @@ class FakeContext implements AudioContextPort {
     const source = new FakeSource()
     this.sources.push(source)
     return source
+  }
+
+  createGain(): GainNode {
+    if (this.failCreateGain) throw new Error('test gain failure')
+    const gain = new FakeGain()
+    this.gains.push(gain)
+    return gain as unknown as GainNode
   }
 
   addEventListener(_type: 'statechange', callback: EventListener): void {
@@ -175,8 +207,14 @@ describe('rolling Web Audio scheduler', () => {
       expect(scheduler.queuedSourceCount).toBe(3)
       expect(scheduler.nextScheduledTime).toBeLessThanOrEqual(0.2)
       expect(scheduler.scheduledStartTime).toBe(0.02)
+      expect(context.gains).toHaveLength(1)
+      expect(context.gains[0].events).toEqual([
+        { type: 'set', value: 0, time: 0.02 },
+        { type: 'ramp', value: 1, time: 0.04 },
+      ])
       for (let index = 0; index < context.sources.length; index += 1) {
         const source = context.sources[index]
+        expect(source.connectedTo).toBe(context.gains[0])
         expect(source.startTime).toBeCloseTo(
           index === 0
             ? 0.02
@@ -204,6 +242,21 @@ describe('rolling Web Audio scheduler', () => {
     scheduler.dispose()
   })
 
+  it('reports gain-node creation failures without leaving a scheduler running', () => {
+    const context = new FakeContext()
+    context.failCreateGain = true
+    const onError = vi.fn()
+    const { scheduler } = createScheduler(context, new FakePcmSource(), { onError })
+
+    const error = scheduler.start()
+    expect(error?.code).toBe('AUDIO_GRAPH_FAILURE')
+    expect(scheduler.state).toBe('failed')
+    expect(scheduler.queuedSourceCount).toBe(0)
+    expect(context.sources).toHaveLength(0)
+    expect(onError).toHaveBeenCalledWith(error)
+    scheduler.dispose()
+  })
+
   it('releases completed sources and distinguishes natural completion', () => {
     const { scheduler, context } = createScheduler(
       new FakeContext(),
@@ -216,6 +269,7 @@ describe('rolling Web Audio scheduler', () => {
     expect(scheduler.state).toBe('completed')
     expect(scheduler.queuedSourceCount).toBe(0)
     expect(context.sources.every((source) => source.buffer === null)).toBe(true)
+    expect(context.gains[0].disconnectCount).toBe(1)
     scheduler.dispose()
   })
 
@@ -226,6 +280,7 @@ describe('rolling Web Audio scheduler', () => {
     scheduler.cancel()
     expect(scheduler.state).toBe('cancelled')
     expect(context.sources.every((source) => source.stopped)).toBe(true)
+    expect(context.gains[0].disconnectCount).toBe(1)
     expect(scheduler.queuedSourceCount).toBe(0)
     expect(timers.callbacks.size).toBe(0)
     staleCallback?.(new Event('ended'))

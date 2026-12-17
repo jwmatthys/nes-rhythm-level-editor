@@ -1199,8 +1199,20 @@ restarts unaffected sustained channels because the APU stream is rebuilt.
 Mute/Solo state does not affect project dirty state, recovery, or saved
 settings, and historical values are ignored.
 
-Play/Stop transport does not provide Pause/Resume. Full playback editing
-locks remain deferred.
+Play/Stop transport does not provide Pause/Resume. From playback initialization
+until Stop, natural completion, or an error returns the transport to stopped,
+project edits, Undo/Redo, Save/Save As, New/Open/Recent, Project Information,
+and Welcome Screen navigation are disabled. The native File commands and Edit
+menu are disabled as well; command dispatch independently enforces the lock.
+An in-progress project operation prevents playback from starting. Closing the
+window stops playback and retains normal unsaved-change protection.
+
+Seeking, Rewind, Mute/Solo, master volume, inspection, selection, scrolling,
+and zoom remain available. Scrolling and zoom during playback use a transient
+view, without changing project history, fingerprints, or recovery. The
+displayed view remains after stopping; a later stopped-state navigation saves
+the new view normally. Pending projectile gestures, context menus, and
+clipboard reads begun before playback cannot commit afterward.
 
 Space starts playback or stops it and restores the original starting tick.
 Focused controls retain their normal Space behavior; text entry, dialogs, and

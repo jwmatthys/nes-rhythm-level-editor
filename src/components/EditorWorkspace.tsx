@@ -66,6 +66,8 @@ interface EditorWorkspaceProps {
   showProjectStatus?: boolean
   informationOpen?: boolean
   informationDisabled?: boolean
+  canStartPlayback?: () => boolean
+  onPlaybackStateChange?: (state: PlaybackState) => void
   onProjectInformation?: () => void
   onPlaybackNotice?: (notice: PlaybackNotice | null) => void
   masterVolume?: number
@@ -300,6 +302,7 @@ function TrackControls({
   dispatch,
   onPreviewToggle,
   parts,
+  editingLocked,
 }: {
   channel?: ChannelId
   label: string
@@ -308,6 +311,7 @@ function TrackControls({
   dispatch: React.Dispatch<EditorSessionAction>
   onPreviewToggle: (action: PreviewToggleAction) => void
   parts: readonly ImportedPart[]
+  editingLocked: boolean
 }) {
   if (!channel) {
     return (
@@ -367,6 +371,7 @@ function TrackControls({
         <span>MusicXML part</span>
         <select
           aria-label={`${label} staff assignment`}
+          disabled={editingLocked}
           value={assignedId ?? ''}
           onChange={(event) => dispatch({
             type: 'assign-part',
@@ -392,6 +397,7 @@ function TrackControls({
             <span>Duty</span>
             <select
               aria-label={`${label} duty cycle`}
+              disabled={editingLocked}
               value={session.channels[channel].duty}
               onChange={(event) => dispatch({
                 type: 'set-pulse-duty',
@@ -408,6 +414,7 @@ function TrackControls({
             <span>Volume <output>{session.channels[channel].volume}</output></span>
             <input
               aria-label={`${label} volume`}
+              disabled={editingLocked}
               type="range"
               min="1"
               max="15"
@@ -426,6 +433,7 @@ function TrackControls({
             <span>Volume <output>{session.channels.noise.volume}</output></span>
             <input
               aria-label="Noise volume"
+              disabled={editingLocked}
               type="range"
               min="1"
               max="15"
@@ -440,6 +448,7 @@ function TrackControls({
             <span>Burst</span>
             <select
               aria-label="Noise burst duration"
+              disabled={editingLocked}
               value={session.channels.noise.burstFrames}
               onChange={(event) => dispatch({
                 type: 'set-noise-burst',
@@ -455,6 +464,7 @@ function TrackControls({
             <span>Envelope</span>
             <select
               aria-label="Noise envelope"
+              disabled={editingLocked}
               value={session.channels.noise.envelope}
               onChange={(event) => dispatch({
                 type: 'set-noise-envelope',
@@ -478,6 +488,8 @@ export function EditorWorkspace({
   showProjectStatus = false,
   informationOpen = false,
   informationDisabled = false,
+  canStartPlayback,
+  onPlaybackStateChange,
   onProjectInformation,
   onPlaybackNotice,
   masterVolume = 100,
@@ -494,20 +506,25 @@ export function EditorWorkspace({
   const playbackController = useRef<PlaybackController | null>(null)
   const playbackNoticeHandler = useRef(onPlaybackNotice)
   const playbackOptionsValue = useRef(playbackOptions)
+  const playbackStateHandler = useRef(onPlaybackStateChange)
+  playbackStateHandler.current = onPlaybackStateChange
   const masterVolumeValue = useRef(masterVolume)
   masterVolumeValue.current = masterVolume
   playbackNoticeHandler.current = onPlaybackNotice
   const projectGeneration = useRef(generation)
   const [viewportWidth, setViewportWidth] = useState(0)
+  const [previewView, setPreviewView] = useState<{ generation: number; view: typeof session.view } | null>(null)
+  const previewViewRef = useRef<typeof previewView>(null)
+  const displayedView = previewView?.generation === generation ? previewView.view : session.view
   const viewport: TimelineViewport = useMemo(() => {
     const saved = {
-      scrollX: session.view.horizontalScroll,
-      pixelsPerTick: session.view.zoom,
+      scrollX: displayedView.horizontalScroll,
+      pixelsPerTick: displayedView.zoom,
       viewportWidth,
       durationTicks: score.timing.durationTicks,
     }
     return viewportWidth > 0 ? resizeViewport(saved, viewportWidth) : saved
-  }, [session.view, viewportWidth, score.timing.durationTicks])
+  }, [displayedView, viewportWidth, score.timing.durationTicks])
   const timelineRef = useRef<HTMLDivElement>(null)
   const scrollbarRef = useRef<HTMLDivElement>(null)
   const workspaceRef = useRef<HTMLElement>(null)
@@ -537,7 +554,11 @@ export function EditorWorkspace({
     const transport = new PlaybackController({
       ...playbackOptionsValue.current,
       onPosition: (tick) => controller.dispatch({ type: 'set-playhead', tick }),
-      onStateChange: setPlaybackState,
+      onStateChange: (state) => {
+        if (state === 'starting') controller.playbackStarting()
+        setPlaybackState(state)
+        playbackStateHandler.current?.(state)
+      },
       onNotice: (notice) => {
         if (playbackNoticeHandler.current) playbackNoticeHandler.current(notice)
         else setLocalPlaybackNotice(notice)
@@ -545,6 +566,7 @@ export function EditorWorkspace({
     })
     transport.setMasterVolume(masterVolumeValue.current)
     playbackController.current = transport
+    controller.bindPlayback(transport)
     const teardown = () => transport.dispose()
     window.addEventListener('pagehide', teardown)
     window.addEventListener('beforeunload', teardown)
@@ -552,6 +574,7 @@ export function EditorWorkspace({
       window.removeEventListener('pagehide', teardown)
       window.removeEventListener('beforeunload', teardown)
       transport.dispose()
+      controller.bindPlayback(null)
       if (playbackController.current === transport) playbackController.current = null
     }
   }, [controller])
@@ -647,6 +670,7 @@ export function EditorWorkspace({
   }
 
   const play = useCallback(() => {
+    if (controller.getSnapshot().saving || (canStartPlayback && !canStartPlayback())) return
     const current = controller.getSnapshot().session
     if (!playbackController.current) return
     if (playbackNoticeHandler.current) playbackNoticeHandler.current(null)
@@ -657,7 +681,7 @@ export function EditorWorkspace({
       channels: current.channels,
       audibility: resolveChannelAudibility(current.previewTracks),
     }, current.playheadTick)
-  }, [controller])
+  }, [controller, canStartPlayback])
 
   useEffect(() => {
     function handlePlaybackShortcut(event: KeyboardEvent) {
@@ -693,13 +717,24 @@ export function EditorWorkspace({
 
   function updateViewport(update: (current: TimelineViewport) => TimelineViewport) {
     const current = controller.getSnapshot().session
+    const preview = previewViewRef.current
+    const view = preview?.generation === controller.getSnapshot().generation ? preview.view : current.view
     const next = update(resizeViewport({
-      scrollX: current.view.horizontalScroll,
-      pixelsPerTick: current.view.zoom,
+      scrollX: view.horizontalScroll,
+      pixelsPerTick: view.zoom,
       viewportWidth,
       durationTicks: current.score.timing.durationTicks,
     }, viewportWidth))
-    dispatch({ type: 'set-view', zoom: next.pixelsPerTick, horizontalScroll: next.scrollX })
+    const nextView = { zoom: next.pixelsPerTick, horizontalScroll: next.scrollX }
+    if (controller.isEditingLocked()) {
+      const preview = { generation: controller.getSnapshot().generation, view: nextView }
+      previewViewRef.current = preview
+      setPreviewView(preview)
+    } else {
+      previewViewRef.current = null
+      setPreviewView(null)
+      dispatch({ type: 'set-view', ...nextView })
+    }
   }
 
   function zoomButton(factor: number) {
@@ -738,7 +773,7 @@ export function EditorWorkspace({
       <header className="editor-toolbar">
         <div className="toolbar-brand">
           <div>
-            <button type="button" className="project-title-button" data-project-title title="Edit project information" disabled={informationDisabled} onClick={onProjectInformation}>
+            <button type="button" className="project-title-button" data-project-title title="Edit project information" disabled={informationDisabled || playbackState !== 'stopped'} onClick={onProjectInformation}>
               <strong>{session.metadata.title}{dirty ? ' *' : ''}</strong>
             </button>
             {showProjectStatus && (
@@ -757,6 +792,7 @@ export function EditorWorkspace({
           <span>Tempo</span>
           <select
             aria-label="Tempo"
+            disabled={playbackState !== 'stopped'}
             value={session.tempo}
             onChange={(event) => dispatch({
               type: 'set-tempo',
@@ -783,7 +819,7 @@ export function EditorWorkspace({
             className="playback-play"
             aria-label="Play"
             aria-busy={playbackState === 'starting'}
-            disabled={playbackState !== 'stopped'}
+            disabled={playbackState !== 'stopped' || informationDisabled || saving}
             title={playbackState === 'starting' ? 'Starting audio playback' : 'Play from the current playhead'}
             onClick={play}
           >
@@ -826,6 +862,7 @@ export function EditorWorkspace({
             dispatch={dispatch}
             onPreviewToggle={togglePreview}
             parts={score.parts}
+            editingLocked={playbackState !== 'stopped'}
           />
           {TRACKS.map((track) => (
             <TrackControls
@@ -837,6 +874,7 @@ export function EditorWorkspace({
               dispatch={dispatch}
               onPreviewToggle={togglePreview}
               parts={score.parts}
+              editingLocked={playbackState !== 'stopped'}
             />
           ))}
         </aside>
@@ -862,6 +900,8 @@ export function EditorWorkspace({
               dispatch={dispatch}
               viewport={viewport}
               lines={gridLines}
+              project={controller}
+              editingLocked={playbackState !== 'stopped'}
             />
             {TRACKS.map((track, index) => (
               <TrackLane

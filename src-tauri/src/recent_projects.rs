@@ -2,7 +2,7 @@ use std::{
     fs::{self, File},
     io::{Read, Write},
     path::{Path, PathBuf},
-    sync::Mutex,
+    sync::{Mutex, atomic::{AtomicBool, Ordering}},
 };
 
 use serde::{Deserialize, Serialize};
@@ -31,6 +31,7 @@ pub(crate) struct RecentProjects<R: Runtime> {
     file: std::result::Result<PathBuf, String>,
     menu: Submenu<R>,
     gate: Mutex<()>,
+    playback_locked: AtomicBool,
 }
 
 impl<R: Runtime> RecentProjects<R> {
@@ -43,7 +44,15 @@ impl<R: Runtime> RecentProjects<R> {
                 .map_err(|e| e.to_string()),
             menu,
             gate: Mutex::new(()),
+            playback_locked: AtomicBool::new(false),
         }
+    }
+
+    pub(crate) fn set_playback_locked(&self, locked: bool) -> std::result::Result<(), String> {
+        let _guard = self.gate.lock().map_err(|error| error.to_string())?;
+        self.playback_locked.store(locked, Ordering::SeqCst);
+        self.menu.set_enabled(!locked && !self.menu.items().map_err(|error| error.to_string())?.is_empty())
+            .map_err(|error| error.to_string())
     }
 
     fn file(&self) -> Result<&Path> {
@@ -93,7 +102,7 @@ impl<R: Runtime> RecentProjects<R> {
                     None::<&str>,
                 )?)?;
             }
-            self.menu.set_enabled(!paths.is_empty())?;
+            self.menu.set_enabled(!paths.is_empty() && !self.playback_locked.load(Ordering::SeqCst))?;
             Ok(())
         };
         update().map_err(|error| {

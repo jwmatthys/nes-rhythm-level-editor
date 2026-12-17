@@ -6,9 +6,10 @@ const difficulties: readonly LevelDifficulty[] = ['easy', 'intermediate', 'hard'
 const NAME_LIMIT = 200
 const DESCRIPTION_LIMIT = 4000
 
-export function ProjectInformation({ project, onClose }: {
+export function ProjectInformation({ project, onClose, editingLocked = false }: {
   project: ProjectSession
   onClose: () => void
+  editingLocked?: boolean
 }) {
   const initial = project.getSnapshot().session
   const [title, setTitle] = useState(initial.metadata.title)
@@ -40,6 +41,7 @@ export function ProjectInformation({ project, onClose }: {
 
   function submit(event: React.FormEvent) {
     event.preventDefault()
+    if (project.isEditingLocked()) return
     setSubmitted(true)
     if (titleError || composerError || !chosenDifficulty || descriptionError) return
     const metadata: CompositionMetadata = { title: title.trim(), composer: composer.trim() }
@@ -76,22 +78,22 @@ export function ProjectInformation({ project, onClose }: {
         </div>
         <form noValidate onSubmit={submit}>
           <label htmlFor="project-title">Title</label>
-          <input id="project-title" ref={titleInput} required value={title} onChange={(event) => setTitle(event.target.value)} aria-invalid={submitted && !!titleError} aria-describedby={submitted && titleError ? 'project-title-error' : undefined} />
+          <input id="project-title" ref={titleInput} required disabled={editingLocked} value={title} onChange={(event) => setTitle(event.target.value)} aria-invalid={submitted && !!titleError} aria-describedby={submitted && titleError ? 'project-title-error' : undefined} />
           {submitted && titleError && <span id="project-title-error" className="field-error" role="alert">{titleError}</span>}
           <label htmlFor="project-composer">Composer/Author</label>
-          <input id="project-composer" required value={composer} onChange={(event) => setComposer(event.target.value)} aria-invalid={submitted && !!composerError} aria-describedby={submitted && composerError ? 'project-composer-error' : undefined} />
+          <input id="project-composer" required disabled={editingLocked} value={composer} onChange={(event) => setComposer(event.target.value)} aria-invalid={submitted && !!composerError} aria-describedby={submitted && composerError ? 'project-composer-error' : undefined} />
           {submitted && composerError && <span id="project-composer-error" className="field-error" role="alert">{composerError}</span>}
           <label htmlFor="project-difficulty">Level Difficulty</label>
-          <select id="project-difficulty" required value={difficulty} onChange={(event) => setDifficulty(event.target.value)} aria-invalid={submitted && !!difficultyError} aria-describedby={submitted && difficultyError ? 'project-difficulty-error' : undefined}>
+          <select id="project-difficulty" required disabled={editingLocked} value={difficulty} onChange={(event) => setDifficulty(event.target.value)} aria-invalid={submitted && !!difficultyError} aria-describedby={submitted && difficultyError ? 'project-difficulty-error' : undefined}>
             {difficulties.map((value) => <option key={value} value={value}>{value[0].toUpperCase() + value.slice(1)}</option>)}
           </select>
           {submitted && difficultyError && <span id="project-difficulty-error" className="field-error" role="alert">{difficultyError}</span>}
           <label htmlFor="project-description">Description</label>
-          <textarea id="project-description" rows={3} value={description} onChange={(event) => setDescription(event.target.value)} aria-invalid={submitted && !!descriptionError} aria-describedby={submitted && descriptionError ? 'project-description-error' : undefined} />
+          <textarea id="project-description" rows={3} disabled={editingLocked} value={description} onChange={(event) => setDescription(event.target.value)} aria-invalid={submitted && !!descriptionError} aria-describedby={submitted && descriptionError ? 'project-description-error' : undefined} />
           {submitted && descriptionError && <span id="project-description-error" className="field-error" role="alert">{descriptionError}</span>}
           <div className="project-info-actions">
             <button type="button" onClick={onClose}>Cancel</button>
-            <button type="submit" className="primary-button">Save Changes</button>
+            <button type="submit" className="primary-button" disabled={editingLocked}>Save Changes</button>
           </div>
         </form>
       </div>

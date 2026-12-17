@@ -6,7 +6,8 @@ import previewScore from '../app/fixtures/preview-score.json'
 import type { NormalizedScore } from '../domain/types'
 import { EditorWorkspace } from './EditorWorkspace'
 import { createInitialEditorSession } from '../app/editorSession'
-import { createProjectSnapshot, ProjectSession } from '../app/projectSession'
+import { createProjectSnapshot, projectFingerprint, ProjectSession } from '../app/projectSession'
+import { RecoveryAutosave } from '../app/recoveryAutosave'
 import type {
   PlaybackAudioContext,
   PlaybackControllerOptions,
@@ -209,6 +210,130 @@ function playbackFixtures() {
 }
 
 describe('EditorWorkspace', () => {
+  it('locks persistent edits throughout startup, seek and mute, without locking navigation', async () => {
+    const score = previewScore as NormalizedScore
+    const project = new ProjectSession(createInitialEditorSession(score))
+    project.dispatch({ type: 'set-projectiles', projectiles: [
+      { id: 'one', arrivalTick: 96, color: 'blue', trajectory: 4, speed: 2 },
+    ], selection: ['one'] })
+    project.dispatch({ type: 'set-playhead', tick: 144 })
+    const { context, options } = playbackFixtures()
+    let resume!: () => void
+    context.resumeGate = new Promise<void>((resolve) => { resume = resolve })
+    render(<EditorWorkspace score={score} projectSession={project} playbackOptions={options} />)
+    const before = project.getSnapshot()
+    const fingerprint = projectFingerprint(before.session)
+    const tempo = screen.getByRole('combobox', { name: 'Tempo' }) as HTMLSelectElement
+    const assignment = screen.getByRole('combobox', { name: 'Pulse 1 staff assignment' }) as HTMLSelectElement
+    tempo.focus()
+    fireEvent.click(screen.getByRole('button', { name: 'Play' }))
+    expect(project.isEditingLocked()).toBe(true)
+    await expect(project.save('/locked.pwnme')).rejects.toThrow('Stop playback')
+    expect(tempo.disabled).toBe(true)
+    expect(assignment.disabled).toBe(true)
+    expect((screen.getByRole('slider', { name: 'Pulse 1 volume' }) as HTMLInputElement).disabled).toBe(true)
+    act(() => {
+      project.dispatch({ type: 'set-tempo', tempo: 180 })
+      project.dispatch({ type: 'set-pulse-duty', channel: 'pulse1', duty: 25 })
+      project.dispatch({ type: 'assign-part', channel: 'pulse1', partId: null })
+      project.dispatch({ type: 'set-metadata', metadata: { title: 'Blocked', composer: 'Blocked' }, difficulty: 'hard' })
+      project.dispatch({ type: 'set-projectiles', projectiles: [] })
+      project.dispatch({ type: 'undo' })
+      project.dispatch({ type: 'redo' })
+    })
+    fireEvent.keyDown(screen.getByTestId('track-projectiles'), { key: 'Delete' })
+    fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }))
+    expect(projectFingerprint(project.getSnapshot().session)).toBe(fingerprint)
+    expect(project.getSnapshot().revision).toBe(before.revision)
+    expect(project.getSnapshot().session.selectedProjectileIds).toEqual(['one'])
+    expect(project.getSnapshot().session.undoStack).toEqual(before.session.undoStack)
+
+    await act(async () => { resume(); await Promise.resolve() })
+    fireEvent.click(screen.getByTestId('timeline-ruler'), { clientX: 100, clientY: 15 })
+    fireEvent.click(screen.getByRole('button', { name: 'Mute Pulse 1' }))
+    expect(project.isEditingLocked()).toBe(true)
+    expect(projectFingerprint(project.getSnapshot().session)).toBe(fingerprint)
+    fireEvent.click(screen.getByRole('button', { name: 'Stop' }))
+    expect(project.isEditingLocked()).toBe(false)
+    expect(project.getSnapshot().session.playheadTick).toBe(144)
+    expect(tempo.disabled).toBe(false)
+    fireEvent.change(tempo, { target: { value: '180' } })
+    expect(project.getSnapshot().session.tempo).toBe(180)
+    fireEvent.keyDown(screen.getByTestId('track-projectiles'), { key: 'z', metaKey: true })
+    expect(project.getSnapshot().session.tempo).toBe(before.session.tempo)
+  })
+
+  it('unlocks after startup failure and prevents play while an operation is pending', async () => {
+    const score = previewScore as NormalizedScore
+    const project = new ProjectSession(createInitialEditorSession(score))
+    const { context, options } = playbackFixtures()
+    context.resumeGate = Promise.reject(new Error('resume failed'))
+    let allowed = false
+    const view = render(<EditorWorkspace score={score} projectSession={project} playbackOptions={options}
+      canStartPlayback={() => allowed} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Play' }))
+    expect(project.isEditingLocked()).toBe(false)
+    allowed = true
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Play' })); await Promise.resolve() })
+    expect(project.isEditingLocked()).toBe(false)
+    expect(screen.getByRole('alert').textContent).toContain('resume failed')
+    view.unmount()
+  })
+
+  it('unlocks on completion at the end and invalidates a pending project replacement', async () => {
+    const score = previewScore as NormalizedScore
+    const project = new ProjectSession(createInitialEditorSession(score, { kind: 'musicxml', bytes: new Uint8Array([1]) }))
+    const snapshot = await createProjectSnapshot(project.getSnapshot().session)
+    let finishRead!: () => void
+    const readGate = new Promise<void>((resolve) => { finishRead = resolve })
+    const files = {
+      read: async () => {
+        await readGate
+        const { serializeProjectContainer } = await import('../app/projectContainer')
+        return serializeProjectContainer(snapshot)
+      },
+      write: async () => {},
+    }
+    const loading = project.load('/pending.pwnme', files)
+    const { options } = playbackFixtures()
+    render(<EditorWorkspace score={score} projectSession={project} playbackOptions={options} />)
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Play' })); await Promise.resolve() })
+    expect(project.isEditingLocked()).toBe(true)
+    fireEvent.click(screen.getByTestId('timeline-ruler'), { clientX: 10000, clientY: 15 })
+    expect(project.isEditingLocked()).toBe(false)
+    finishRead()
+    await expect(loading).rejects.toThrow('Playback started')
+    expect(project.getSnapshot().path).toBeNull()
+  })
+
+  it('does not dirty a saved project or schedule recovery while navigating in playback', async () => {
+    const score = previewScore as NormalizedScore
+    const project = new ProjectSession(createInitialEditorSession(score, { kind: 'musicxml', bytes: new Uint8Array([1]) }))
+    const { options } = playbackFixtures()
+    render(<EditorWorkspace score={score} projectSession={project} playbackOptions={options} />)
+    await act(async () => {
+      await project.save('/saved.pwnme', { read: async () => new Uint8Array(), write: async () => {} })
+    })
+    const writes = vi.fn(async () => {})
+    const recovery = new RecoveryAutosave(project, vi.fn(), {
+      list: async () => [], read: async () => new Uint8Array(), write: writes, delete: async () => {},
+    })
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Play' })); await Promise.resolve() })
+      fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Mute Pulse 1' }))
+      fireEvent.click(screen.getByTestId('timeline-ruler'), { clientX: 100, clientY: 15 })
+      await act(async () => { await vi.advanceTimersByTimeAsync(60_000) })
+      expect(project.isDirty()).toBe(false)
+      expect(writes).not.toHaveBeenCalled()
+      fireEvent.click(screen.getByRole('button', { name: 'Stop' }))
+    } finally {
+      await recovery.stop()
+      vi.useRealTimers()
+    }
+  })
+
   it('updates live master gain without replacing playback or changing project revision', async () => {
     const score = previewScore as NormalizedScore
     const project = new ProjectSession(createInitialEditorSession(score))

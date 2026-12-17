@@ -78,6 +78,13 @@ button:disabled {
   opacity: 0.48;
 }
 
+select:disabled,
+input:disabled,
+textarea:disabled {
+  cursor: not-allowed;
+  opacity: 0.48;
+}
+
 .primary-button {
   min-height: 42px;
   border-color: var(--accent);
@@ -702,6 +709,11 @@ button:disabled {
   overflow: visible;
   touch-action: none;
   cursor: crosshair;
+}
+
+.projectile-editor.editing-locked,
+.projectile-editor.editing-locked .projectile-marker {
+  cursor: default;
 }
 
 .projectile-editor:focus-visible {

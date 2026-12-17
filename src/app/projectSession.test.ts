@@ -27,6 +27,42 @@ function memoryFiles() {
 }
 
 describe('project session integration', () => {
+  it('preserves a unique project identity across save, reopen, and save as', async () => {
+    const first = create().session
+    const second = create().session
+    expect(first.getSnapshot().projectId).not.toBe(second.getSnapshot().projectId)
+    const files = memoryFiles()
+    const identity = first.getSnapshot().projectId
+    await first.save('/one.pwnme', files)
+    const reopened = await ProjectSession.open('/one.pwnme', files)
+    expect(reopened.getSnapshot()).toMatchObject({ projectId: identity, legacyProject: false })
+    await reopened.save('/two.pwnme', files)
+    expect((await ProjectSession.open('/two.pwnme', files)).getSnapshot().projectId).toBe(identity)
+  })
+
+  it('identifies legacy projects and protects the original during copy migration', async () => {
+    const original = create().session
+    const legacy = await createProjectSnapshot(original.getSnapshot().session)
+    const files = memoryFiles()
+    const { serializeProjectContainer } = await import('./projectContainer')
+    await files.write('/old.pwnme', await serializeProjectContainer(legacy))
+    const opened = await ProjectSession.open('/old.pwnme', files)
+    expect(opened.getSnapshot().legacyProject).toBe(true)
+    let protectedPath: string | undefined
+    const copy: ProjectFileTransport = {
+      read: files.read,
+      async write(path, bytes, originalPath) {
+        protectedPath = originalPath
+        await files.write(path, bytes)
+      },
+    }
+    await opened.save('/new.pwnme', copy)
+    expect(protectedPath).toBe('/old.pwnme')
+    expect(opened.getSnapshot().legacyProject).toBe(false)
+    expect((await ProjectSession.open('/new.pwnme', files)).getSnapshot().projectId)
+      .toBe(opened.getSnapshot().projectId)
+  })
+
   it.each(['musicxml', 'mxl'] as const)('captures and restores persistent data and %s bytes', async (kind) => {
     const { session, bytes } = create(kind)
     bytes[0] = 0

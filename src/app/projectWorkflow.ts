@@ -28,8 +28,12 @@ export function projectErrorMessage(error: unknown, operation: 'open' | 'save' |
         return 'The file may have been replaced, but its durability is uncertain. Save again.'
       case 'invalid_path':
         return 'Choose a project filename ending in .pwnme.'
+      case 'same_file':
+        return 'Choose a different file for the upgraded project.'
       case 'too_large':
         return 'The project is too large to open or save.'
+      case 'storage_full':
+        return 'There is not enough storage space to save the project.'
     }
   }
   switch (operation) {

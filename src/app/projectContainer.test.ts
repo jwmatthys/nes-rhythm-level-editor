@@ -38,6 +38,20 @@ function repack(entries: Record<string, Uint8Array>, level: 0 | 6 = 0): Uint8Arr
 }
 
 describe('project container', () => {
+  it('round-trips version 2 identities and rejects malformed identifiers', async () => {
+    const projectId = crypto.randomUUID()
+    const project = { ...fixture(), projectId }
+    const archive = await serializeProjectContainer(project)
+    expect(await deserializeProjectContainer(archive)).toEqual(project)
+    const entries = unzipSync(archive)
+    const manifest: Record<string, unknown> = JSON.parse(strFromU8(entries['manifest.json']))
+    expect(manifest.formatVersion).toBe(2)
+    manifest.projectId = 'invalid'
+    entries['manifest.json'] = strToU8(JSON.stringify(manifest))
+    await expect(deserializeProjectContainer(repack(entries))).rejects.toThrow(/malformed/)
+    await expect(serializeProjectContainer({ ...project, projectId: 'invalid' })).rejects.toThrow(/identifier/)
+  })
+
   it.each(['musicxml', 'mxl'] as const)('round-trips %s source and project data deterministically', async (kind) => {
     const original = fixture(kind)
     const before = structuredClone(original)
@@ -65,7 +79,7 @@ describe('project container', () => {
     const archive = await serializeProjectContainer(fixture())
     const entries = unzipSync(archive)
     const manifest: Record<string, unknown> = JSON.parse(strFromU8(entries['manifest.json']))
-    manifest.formatVersion = 2
+    manifest.formatVersion = 3
     await expect(deserializeProjectContainer(repack({ ...entries, 'manifest.json': strToU8(JSON.stringify(manifest)) })))
       .rejects.toThrow('version')
     await expect(deserializeProjectContainer(repack({ ...entries, 'manifest.json': strToU8('{') })))

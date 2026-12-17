@@ -1312,7 +1312,8 @@ Examples:
 
 The title updates when project metadata changes.
 
-An unsaved-change indicator may appear while autosave is pending.
+An unsaved-change indicator reflects changes not yet manually saved,
+including changes captured by autosave.
 
 ---
 
@@ -1329,11 +1330,24 @@ Suggested extension:
 The file contains all information necessary to reopen and edit the project
 without the original MusicXML file.
 
+Opening a version 1 project requires saving an upgraded copy before editing.
+Canceling the upgrade leaves the original file unchanged.
+
 ### 20.2 Autosave
 
-Changes are saved automatically.
+Unsaved changes are automatically captured in a separate recovery snapshot.
+Autosave does not overwrite the manually saved project or mark it saved.
+It waits 30 seconds after the latest persistent edit; selection and other
+transient interactions do not restart the timer.
 
-Autosave should use atomic file replacement.
+Each project has a stable recovery identity and at most one committed
+recovery snapshot. A successful autosave atomically replaces that project's
+previous snapshot; a failed autosave preserves the previous valid snapshot.
+Different projects have independent snapshots, not a history of autosaves.
+
+Recovery storage failures, including insufficient disk space, must produce
+a warning without interrupting ordinary editing. Autosave and recovery
+snapshots are independent of undo/redo history.
 
 Autosaving must not rebuild or export NES ROM data.
 
@@ -1355,6 +1369,31 @@ unexpected application termination.
 The editor should preserve recoverable work after an unexpected crash.
 
 Recovery must not silently overwrite a newer valid project file.
+
+At startup, each recovery candidate requires an explicit Recover or Discard
+Recovery decision. There is no Not Now option. Closing the application without
+choosing does not discard recovery data. Recovered projects remain dirty and
+require Save As, rather than automatically reusing the original project path.
+The original path may be retained for reference but is not automatically
+authorized for writing.
+
+When multiple projects need recovery, each is considered separately. Before
+recovering another project, save the previously recovered project with
+Save As. Canceling or failing that save preserves the recoveries; the last
+recovered project may remain open and dirty.
+
+There is no global limit on projects with recovery snapshots. Unresolved
+snapshots are not automatically deleted because of age, the number of
+projects, or storage consumption. Discard Recovery deletes only the selected
+project's snapshot; failures must be reported and the snapshot retained.
+Restoring a snapshot does not itself delete it.
+
+A successful manual Save or Save As may remove a snapshot only if the saved
+project demonstrably includes all changes protected by that snapshot.
+Explicitly discarding unsaved changes may remove the corresponding snapshot
+when safe. Failed saves or restoration and canceled operations preserve
+relevant recovery data. The current implementation conservatively retains
+the snapshot when unsaved changes are discarded during project replacement.
 
 ---
 

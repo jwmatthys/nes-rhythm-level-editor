@@ -1,11 +1,27 @@
 mod import_source;
 mod project_persistence;
+mod recovery_storage;
 
 use tauri::{Emitter, Manager};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
   let app = tauri::Builder::default()
+    .plugin(tauri_plugin_single_instance::init(|app, _, _| {
+      if let Some(window) = app.get_webview_window("main") {
+        if let Err(error) = window.unminimize() {
+          log::warn!("Could not unminimize the existing window: {error}");
+        }
+        if let Err(error) = window.show() {
+          log::warn!("Could not show the existing window: {error}");
+        }
+        if let Err(error) = window.set_focus() {
+          log::warn!("Could not focus the existing window: {error}");
+        }
+      } else {
+        log::warn!("Second launch received before the main window was available");
+      }
+    }))
     .plugin(tauri_plugin_shell::init())
     .plugin(tauri_plugin_dialog::init())
     .plugin(tauri_plugin_clipboard_manager::init())
@@ -33,6 +49,10 @@ pub fn run() {
     .invoke_handler(tauri::generate_handler![
       project_persistence::read_project_file,
       project_persistence::write_project_file,
+      recovery_storage::list_recoveries,
+      recovery_storage::read_recovery,
+      recovery_storage::write_recovery,
+      recovery_storage::delete_recovery,
       import_source::read_import_source,
       import_source::stage_import_source,
       import_source::release_import_source
@@ -40,6 +60,7 @@ pub fn run() {
     .setup(|app| {
       use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
 
+      app.manage(recovery_storage::RecoveryStorage::new(app));
       let menu = Menu::default(app.handle())?;
       #[cfg(target_os = "macos")]
       {

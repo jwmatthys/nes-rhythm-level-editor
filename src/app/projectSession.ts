@@ -32,7 +32,7 @@ function projectData(session: EditorSession): EditorProjectData {
   }
 }
 
-function fingerprint(session: EditorSession): string {
+export function projectFingerprint(session: EditorSession): string {
   return deterministicStringify({
     tempo: session.tempo,
     channels: session.channels,
@@ -44,18 +44,22 @@ function fingerprint(session: EditorSession): string {
   })
 }
 
-export async function createProjectSnapshot(session: EditorSession): Promise<ProjectContainer> {
+export async function createProjectSnapshot(session: EditorSession, projectId?: string): Promise<ProjectContainer> {
   if (!session.source) throw new Error('The original MusicXML source is unavailable.')
   const project = structuredClone(projectData(session))
   const source = { kind: session.source.kind, bytes: session.source.bytes.slice() }
   assertProjectData(project)
-  return deserializeProjectContainer(await serializeProjectContainer({ project, source }))
+  return deserializeProjectContainer(await serializeProjectContainer({
+    project, source, ...(projectId === undefined ? {} : { projectId }),
+  }))
 }
 
 export async function restoreProjectSnapshot(snapshot: ProjectContainer): Promise<EditorSession> {
   const project = structuredClone(snapshot.project)
   const source = { kind: snapshot.source.kind, bytes: snapshot.source.bytes.slice() }
-  const validated = await deserializeProjectContainer(await serializeProjectContainer({ project, source }))
+  const validated = await deserializeProjectContainer(await serializeProjectContainer({
+    project, source, ...(snapshot.projectId === undefined ? {} : { projectId: snapshot.projectId }),
+  }))
   const data = validated.project
   return {
     ...createInitialEditorSession(data.score, validated.source),
@@ -79,6 +83,8 @@ export interface ProjectSessionState {
   path: string | null
   saving: boolean
   generation: number
+  projectId: string
+  legacyProject: boolean
 }
 
 export class ProjectSession {
@@ -95,6 +101,8 @@ export class ProjectSession {
       path: null,
       saving: false,
       generation: 0,
+      projectId: crypto.randomUUID(),
+      legacyProject: false,
     }
   }
 
@@ -119,7 +127,7 @@ export class ProjectSession {
 
   isDirty(): boolean {
     return this.state.savedFingerprint === null ||
-      fingerprint(this.state.session) !== this.state.savedFingerprint
+      projectFingerprint(this.state.session) !== this.state.savedFingerprint
   }
 
   dispatch = (action: EditorSessionAction): void => {
@@ -143,7 +151,7 @@ export class ProjectSession {
         changed = previous.previewTracks[action.channel] !== session.previewTracks[action.channel]
         break
       default:
-        changed = fingerprint(previous) !== fingerprint(session)
+        changed = projectFingerprint(previous) !== projectFingerprint(session)
     }
     this.update({
       ...this.state,
@@ -156,18 +164,18 @@ export class ProjectSession {
     if (this.state.saving) {
       throw new ProjectPersistenceError('invalid_request', 'A project save is already in progress.')
     }
-    const { session, revision } = this.state
-    const savedFingerprint = fingerprint(session)
+    const { session, revision, projectId } = this.state
+    const savedFingerprint = projectFingerprint(session)
     this.update({ ...this.state, saving: true })
     try {
       let snapshot: ProjectContainer
       try {
-        snapshot = await createProjectSnapshot(session)
+        snapshot = await createProjectSnapshot(session, projectId)
       } catch (error) {
         throw new ProjectPersistenceError('invalid_project', error instanceof Error ? error.message : String(error))
       }
-      await saveProjectFile(path, snapshot, files)
-      this.update({ ...this.state, savedRevision: revision, savedFingerprint, path })
+      await saveProjectFile(path, snapshot, files, this.state.legacyProject ? this.state.path ?? undefined : undefined)
+      this.update({ ...this.state, savedRevision: revision, savedFingerprint, path, legacyProject: false })
     } finally {
       this.update({ ...this.state, saving: false })
     }
@@ -183,10 +191,12 @@ export class ProjectSession {
       session,
       revision: 0,
       savedRevision: path === null ? null : 0,
-      savedFingerprint: path === null ? null : fingerprint(session),
+      savedFingerprint: path === null ? null : projectFingerprint(session),
       path,
       saving: false,
       generation: this.generation,
+      projectId: snapshot.projectId ?? crypto.randomUUID(),
+      legacyProject: snapshot.projectId === undefined,
     })
   }
 

@@ -828,7 +828,16 @@ The editable project must contain:
 - Preview mute/solo states.
 - Editor zoom and scroll state.
 
-Projects are autosaved using atomic replacement.
+Recovery snapshots are stored separately from manually saved projects and
+use atomic replacement. Autosave must not overwrite the project file.
+Each project has a stable recovery identity and at most one committed
+snapshot; snapshots are not undo history. There is no global project limit or
+automatic age- or quota-based deletion of unresolved snapshots. Retention and
+cleanup rules are specified in EDITOR-FUNCTIONAL-SPEC.md and
+TECHNICAL-ARCHITECTURE.md.
+
+Project container version 2 stores a project UUID, retained through Save As.
+Version 1 projects have no UUID and require an upgraded copy before editing.
 
 Manual Save and Save As remain available.
 

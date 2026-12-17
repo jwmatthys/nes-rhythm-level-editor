@@ -15,34 +15,37 @@ const MAX_CONTAINER_BYTES: u64 = 100 * 1024 * 1024 + 32 * 1024 * 1024 + 4096 + 4
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "snake_case")]
-enum ErrorCode {
+pub(crate) enum ErrorCode {
     InvalidPath,
+    SameFile,
     InvalidRequest,
     PermissionDenied,
     NotFound,
     TooLarge,
+    StorageFull,
     IoError,
     DurabilityUncertain,
 }
 
 #[derive(Debug, Serialize)]
 pub(crate) struct PersistenceError {
-    code: ErrorCode,
-    message: String,
+    pub(crate) code: ErrorCode,
+    pub(crate) message: String,
 }
 
 impl PersistenceError {
-    fn new(code: ErrorCode, message: impl Into<String>) -> Self {
+    pub(crate) fn new(code: ErrorCode, message: impl Into<String>) -> Self {
         Self {
             code,
             message: message.into(),
         }
     }
 
-    fn io(operation: &str, error: io::Error) -> Self {
+    pub(crate) fn io(operation: &str, error: io::Error) -> Self {
         let code = match error.kind() {
             io::ErrorKind::NotFound => ErrorCode::NotFound,
             io::ErrorKind::PermissionDenied => ErrorCode::PermissionDenied,
+            io::ErrorKind::StorageFull => ErrorCode::StorageFull,
             _ => ErrorCode::IoError,
         };
         Self::new(code, format!("{operation}: {error}"))
@@ -120,6 +123,10 @@ fn cleanup_temp(temp: tempfile::NamedTempFile, mut error: PersistenceError) -> P
 
 fn write_atomic_with(path: &Path, write: impl FnOnce(&mut File) -> io::Result<()>) -> Result<()> {
     validate_path(path)?;
+    write_atomic(path, write)
+}
+
+pub(crate) fn write_atomic(path: &Path, write: impl FnOnce(&mut File) -> io::Result<()>) -> Result<()> {
     let parent = path.parent().ok_or_else(|| {
         PersistenceError::new(
             ErrorCode::InvalidPath,
@@ -195,6 +202,23 @@ fn write_file(path: &Path, bytes: &[u8]) -> Result<()> {
     write_atomic_with(path, |file| file.write_all(bytes))
 }
 
+fn write_copy(path: &Path, protected_path: &Path, bytes: &[u8]) -> Result<()> {
+    let original = fs::canonicalize(protected_path)
+        .map_err(|error| PersistenceError::io("Cannot inspect original project", error))?;
+    match fs::canonicalize(path) {
+        Ok(destination) if destination == original => {
+            return Err(PersistenceError::new(
+                ErrorCode::SameFile,
+                "Choose a different file for the upgraded project.",
+            ));
+        }
+        Ok(_) => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(PersistenceError::io("Cannot inspect project copy", error)),
+    }
+    write_file(path, bytes)
+}
+
 #[tauri::command]
 pub(crate) async fn read_project_file<R: Runtime>(
     webview: Webview<R>,
@@ -227,6 +251,23 @@ pub(crate) async fn write_project_file<R: Runtime>(
         })?;
     let path = PathBuf::from(path.as_ref());
     authorize(&webview, &path)?;
+    let protected_path = request
+        .headers()
+        .get("protected-project-path")
+        .map(|encoded| {
+            let decoded = percent_encoding::percent_decode(encoded.as_bytes())
+                .decode_utf8()
+                .map_err(|_| {
+                    PersistenceError::new(
+                        ErrorCode::InvalidPath,
+                        "Original project path is not valid UTF-8.",
+                    )
+                })?;
+            let original = PathBuf::from(decoded.as_ref());
+            authorize(&webview, &original)?;
+            Ok(original)
+        })
+        .transpose()?;
     let bytes = match request.body() {
         InvokeBody::Raw(bytes)
             if !bytes.is_empty() && bytes.len() as u64 <= MAX_CONTAINER_BYTES =>
@@ -246,14 +287,17 @@ pub(crate) async fn write_project_file<R: Runtime>(
             ));
         }
     };
-    tauri::async_runtime::spawn_blocking(move || write_file(&path, &bytes))
-        .await
-        .map_err(|error| {
-            PersistenceError::new(
-                ErrorCode::DurabilityUncertain,
-                format!("Project write task failed; replacement may have occurred: {error}"),
-            )
-        })?
+    tauri::async_runtime::spawn_blocking(move || match protected_path {
+        Some(original) => write_copy(&path, &original, &bytes),
+        None => write_file(&path, &bytes),
+    })
+    .await
+    .map_err(|error| {
+        PersistenceError::new(
+            ErrorCode::DurabilityUncertain,
+            format!("Project write task failed; replacement may have occurred: {error}"),
+        )
+    })?
 }
 
 #[cfg(test)]
@@ -277,6 +321,39 @@ mod tests {
         write_file(&path, second).unwrap();
         assert_eq!(read_file(&path).unwrap(), second);
         assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn legacy_copy_does_not_replace_original() {
+        let directory = tempfile::tempdir().unwrap();
+        let original = directory.path().join("original.pwnme");
+        let copy = directory.path().join("copy.pwnme");
+        fs::write(&original, b"legacy").unwrap();
+        assert!(write_copy(&original, &original, b"upgraded").is_err());
+        assert_eq!(fs::read(&original).unwrap(), b"legacy");
+        write_copy(&copy, &original, b"upgraded").unwrap();
+        assert_eq!(fs::read(&original).unwrap(), b"legacy");
+        assert_eq!(fs::read(&copy).unwrap(), b"upgraded");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn legacy_copy_rejects_an_aliased_original_path() {
+        use std::os::unix::fs::symlink;
+        let directory = tempfile::tempdir().unwrap();
+        let real = directory.path().join("real");
+        let alias = directory.path().join("alias");
+        fs::create_dir(&real).unwrap();
+        symlink(&real, &alias).unwrap();
+        let original = real.join("original.pwnme");
+        fs::write(&original, b"legacy").unwrap();
+        assert!(matches!(
+            write_copy(&alias.join("original.pwnme"), &original, b"upgraded")
+                .unwrap_err()
+                .code,
+            ErrorCode::SameFile
+        ));
+        assert_eq!(fs::read(&original).unwrap(), b"legacy");
     }
 
     #[test]
@@ -456,5 +533,17 @@ mod tests {
         let response =
             get_ipc_response(&webview, request("read_project_file", body.into(), None)).unwrap();
         assert!(matches!(response, InvokeResponseBody::Raw(ref actual) if actual == &bytes));
+
+        let mut protected = request(
+            "write_project_file",
+            b"replacement".to_vec().into(),
+            Some(&header),
+        );
+        protected
+            .headers
+            .insert("protected-project-path", header.parse().unwrap());
+        let error = get_ipc_response(&webview, protected).unwrap_err();
+        assert_eq!(error["code"], "same_file");
+        assert_eq!(fs::read(&path).unwrap(), bytes);
     }
 }

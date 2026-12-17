@@ -226,8 +226,39 @@ Verified locally:
   system shutdown paths, has not been performed.
 - Windows and Linux behavior remains unverified.
 
-Remaining Phase 6 work includes external change detection, autosave and
-recovery, metadata editing, and recent projects.
+Remaining Phase 6 work includes external change detection, metadata editing,
+and recent projects. Overall Phase 6 remains **in progress**.
+
+Phase 6D — Autosave and Crash Recovery: **implemented**. Version 2 project
+containers carry a stable UUID across Save, Save As, and reopening. Version 1
+projects require an upgraded copy before editing; the original is not rewritten.
+Recovery uses a 30-second persistent-edit debounce, scoped application-data
+storage, atomic replacement with rollback, and revision-aware save cleanup.
+There is one committed snapshot per project, without a global project limit,
+historical versions, or age- or quota-based eviction. Startup offers Recover
+or Discard Recovery; closing without choosing preserves data. Recovered projects
+are dirty and require Save As. When recovering several projects, the previous
+one must be saved before recovering another. Discarding ordinary unsaved edits
+conservatively retains their recovery snapshot.
+
+Single-instance activation is best effort; a separate exclusive storage lock
+prevents competing recovery writers. If ownership or storage is unavailable,
+the editor warns without blocking normal editing. Replacement requires
+filesystem hard-link support; Windows directory synchronization is unavailable.
+See the architecture for durability and backup limitations.
+
+On macOS, an isolated Tauri application imported a MusicXML fixture, autosaved
+an edit, was force-quit, and restored the edit as dirty after relaunch. Save As
+created a project with identical source bytes and removed the covered recovery.
+Type checking, lint, 174 frontend tests, the frontend build, 23 Rust tests,
+and `cargo check` passed. The isolated macOS app bundle build reused the
+existing importer binary; the default importer build and DMG were not run.
+Native multiple-
+candidate and Discard Recovery workflows and second-launch activation were
+not interactively verified; Windows and Linux remain unverified. Automated
+tests cover recovery choices, concurrent writes, storage locking, and a
+force-terminated child process.
+
 Browser fixtures have no original source and cannot be saved as projects.
 An interrupted process may leave an import staging file in the temporary
 directory; crash cleanup is not implemented. Concurrent writers and external

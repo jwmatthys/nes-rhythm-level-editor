@@ -5,8 +5,12 @@ import { getCurrentWindow } from '@tauri-apps/api/window'
 import { message, open, save } from '@tauri-apps/plugin-dialog'
 import previewScoreData from './app/fixtures/preview-score.json'
 import { createSessionFromBrowserFixture, createSessionFromImport } from './app/importFlow'
-import { ProjectSession } from './app/projectSession'
+import { createInitialEditorSession } from './app/editorSession'
+import { projectFingerprint, ProjectSession } from './app/projectSession'
 import { ProjectPersistenceError } from './app/projectPersistence'
+import { UnsupportedProjectVersionError } from './app/projectContainer'
+import { RecoveryAutosave, type ProtectedRecovery } from './app/recoveryAutosave'
+import { nativeRecoveryTransport, readRecovery, type RecoveryCandidate } from './app/recoveryStorage'
 import { projectErrorMessage, projectFilename } from './app/projectWorkflow'
 import { EditorWorkspace } from './components/EditorWorkspace'
 import { importMusicXmlWithSource, type ImporterDiagnostic } from './importer/musicXmlImporter'
@@ -15,6 +19,18 @@ import { APPLICATION_DESCRIPTION, APPLICATION_NAME } from './app/application'
 import './App.css'
 
 const PROJECT_FILTER = [{ name: 'NES Music Level Editor Project', extensions: ['pwnme'] }]
+
+interface RecoveryItem {
+  id: string
+  candidate: RecoveryCandidate | null
+  error: string | null
+  loaded: boolean
+}
+
+interface PendingRecovery {
+  session: ProjectSession
+  protectedRecovery: ProtectedRecovery
+}
 
 function formatDiagnostic(diagnostic: ImporterDiagnostic): string {
   const context = [
@@ -31,6 +47,14 @@ function App() {
   const [sessionVersion, setSessionVersion] = useState(0)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [recoveryWarning, setRecoveryWarning] = useState<string | null>(null)
+  const [recoveryItems, setRecoveryItems] = useState<RecoveryItem[] | null>(null)
+  const [recoveryBusy, setRecoveryBusy] = useState(false)
+  const [hasPendingRecovery, setHasPendingRecovery] = useState(false)
+  const pendingRecovery = useRef<PendingRecovery | null>(null)
+  const autosave = useRef<RecoveryAutosave | null>(null)
+  const recoveredFirstSave = useRef(false)
+  const recoveryHeading = useRef<HTMLHeadingElement | null>(null)
   const operation = useRef<'save' | 'replace' | null>(null)
   const queuedSave = useRef<ProjectSession | null>(null)
   const requestSaveRef = useRef<() => void>(() => {})
@@ -38,18 +62,81 @@ function App() {
   const menuActionRef = useRef<(action: string) => void>(() => {})
   const desktop = isTauri()
   const browserFixtureEnabled = import.meta.env.DEV && !desktop
+  const startupBlocked = desktop && (recoveryItems === null || recoveryItems.length > 0)
 
-  function setActiveSession(next: ProjectSession | null) {
+  function recoveryError(cause: unknown) {
+    console.error('Recovery operation failed:', cause)
+    const code = typeof cause === 'object' && cause !== null && 'code' in cause ? cause.code : null
+    const detail = code === 'storage_full'
+      ? 'There is not enough storage space for recovery.'
+      : code === 'permission_denied'
+        ? 'Permission to use recovery storage was denied.'
+        : code === 'durability_uncertain'
+          ? 'Recovery storage durability is uncertain.'
+          : 'Recovery protection is unavailable.'
+    setRecoveryWarning(`${detail} Save your project manually and check storage access.`)
+  }
+
+  function setActiveSession(next: ProjectSession | null, protectedRecovery: ProtectedRecovery | null = null) {
     sessionRef.current = next
     setSession(next)
     setSessionVersion((version) => version + 1)
+    recoveredFirstSave.current = next !== null && protectedRecovery !== null && next.getSnapshot().path === null
+    autosave.current = desktop && next
+      ? new RecoveryAutosave(next, recoveryError, nativeRecoveryTransport, protectedRecovery)
+      : null
   }
+
+  useEffect(() => {
+    if (!desktop) return
+    let disposed = false
+    void nativeRecoveryTransport.list().then((ids) => {
+      if (!disposed) setRecoveryItems(ids.map((id) => ({ id, candidate: null, error: null, loaded: false })))
+    }).catch((cause) => {
+      if (!disposed) {
+        recoveryError(cause)
+        setRecoveryItems([])
+      }
+    })
+    return () => { disposed = true }
+  }, [desktop])
+
+  useEffect(() => () => {
+    const active = autosave.current
+    autosave.current = null
+    if (active) void active.stop().catch((cause) => console.error('Could not stop recovery:', cause))
+  }, [])
+
+  useEffect(() => {
+    const item = recoveryItems?.[0]
+    if (!item || item.loaded) return
+    let disposed = false
+    void readRecovery(item.id).then((candidate) => {
+      if (!disposed) setRecoveryItems((items) => items?.[0]?.id === item.id
+        ? [{ ...item, candidate, loaded: true }, ...items.slice(1)]
+        : items)
+    }).catch((cause) => {
+      console.error('Invalid recovery candidate:', cause)
+      const error = cause instanceof UnsupportedProjectVersionError
+        ? 'This recovery uses an unsupported project version.'
+        : 'This recovery is damaged or unavailable.'
+      if (!disposed) setRecoveryItems((items) => items?.[0]?.id === item.id
+        ? [{ ...item, error, loaded: true }, ...items.slice(1)]
+        : items)
+    })
+    return () => { disposed = true }
+  }, [recoveryItems])
+
+  useEffect(() => {
+    if (recoveryItems?.[0]?.loaded) recoveryHeading.current?.focus()
+  }, [recoveryItems])
 
   async function runOperation(
     kind: 'save' | 'replace',
     errorContext: 'open' | 'save' | 'import' | 'close',
     action: () => Promise<boolean>,
   ) {
+    if (startupBlocked) return
     if (operation.current) {
       if (kind === 'save' && operation.current === 'save') {
         queuedSave.current = sessionRef.current
@@ -82,7 +169,7 @@ function App() {
     let path = saveAs ? null : state.path
     if (!path) {
       path = await save({
-        title: saveAs ? 'Save Project As' : 'Save Project',
+        title: saveAs || (current === sessionRef.current && recoveredFirstSave.current) ? 'Save Project As' : 'Save Project',
         defaultPath: state.path ?? projectFilename(state.session.metadata.title),
         filters: PROJECT_FILTER,
       })
@@ -95,6 +182,11 @@ function App() {
       }
     }
     await current.save(path)
+    if (current === sessionRef.current) recoveredFirstSave.current = false
+    const savedRevision = current.getSnapshot().savedRevision
+    if (current === sessionRef.current && savedRevision !== null) {
+      await autosave.current?.saved(savedRevision)
+    }
     return true
   }
 
@@ -141,7 +233,23 @@ function App() {
       if (!confirmation) return false
       if (confirmation.saved && reload) next = await reload()
       if (current && current.getSnapshot().revision !== confirmation.revision) continue
-      setActiveSession(next)
+      const previous = autosave.current
+      const protectedRecovery = await previous?.stop()
+      if (current && current.getSnapshot().revision !== confirmation.revision) {
+        autosave.current = desktop
+          ? new RecoveryAutosave(current, recoveryError, nativeRecoveryTransport, protectedRecovery ?? null)
+          : null
+        continue
+      }
+      const retained = next !== null && current !== null && protectedRecovery &&
+        next.getSnapshot().projectId === current.getSnapshot().projectId
+        ? {
+          ...protectedRecovery,
+          fingerprint: '',
+          revision: Number.MAX_SAFE_INTEGER,
+        }
+        : null
+      setActiveSession(next, retained)
       return true
     }
     return false
@@ -171,7 +279,24 @@ function App() {
       const path = await open({ multiple: false, filters: PROJECT_FILTER, title: 'Open Project' })
       if (typeof path !== 'string') return false
       const next = await ProjectSession.open(path)
-      return replaceAfterConfirmation(next, () => ProjectSession.open(path))
+      let candidatePath = path
+      if (next.getSnapshot().legacyProject) {
+        const choice = await message(
+          'This older project needs an upgraded copy before editing. The original will not be changed.',
+          { title: 'Upgrade Project', kind: 'info', buttons: { ok: 'Save a Copy', cancel: 'Cancel' } },
+        )
+        if (choice !== 'Save a Copy') return false
+        const copyPath = await save({
+          title: 'Save Upgraded Project Copy',
+          defaultPath: projectFilename(next.getSnapshot().session.metadata.title),
+          filters: PROJECT_FILTER,
+        })
+        if (!copyPath) return false
+        if (!/\.pwnme$/i.test(copyPath)) throw new ProjectPersistenceError('invalid_path', 'Invalid project extension.')
+        await next.save(copyPath)
+        candidatePath = copyPath
+      }
+      return replaceAfterConfirmation(next, () => ProjectSession.open(candidatePath))
     })
   }
 
@@ -180,17 +305,94 @@ function App() {
   }
 
   function requestClose() {
+    if (startupBlocked) {
+      void getCurrentWindow().destroy().catch((cause) => setError(projectErrorMessage(cause, 'close')))
+      return
+    }
     void runOperation('replace', 'close', async () => {
       const current = sessionRef.current
       while (current === sessionRef.current) {
         const confirmation = await confirmReplacement(current)
         if (!confirmation) return false
         if (current && current.getSnapshot().revision !== confirmation.revision) continue
+        const protectedRecovery = await autosave.current?.stop()
+        if (current && current.getSnapshot().revision !== confirmation.revision) {
+          autosave.current = desktop
+            ? new RecoveryAutosave(current, recoveryError, nativeRecoveryTransport, protectedRecovery ?? null)
+            : null
+          continue
+        }
         await getCurrentWindow().destroy()
         return true
       }
       return false
     })
+  }
+
+  async function advanceRecovery(items: RecoveryItem[]) {
+    setRecoveryItems(items)
+    if (items.length === 0 && pendingRecovery.current) {
+      const pending = pendingRecovery.current
+      pendingRecovery.current = null
+      setHasPendingRecovery(false)
+      setActiveSession(pending.session, pending.protectedRecovery)
+    }
+  }
+
+  async function recoverCandidate(item: RecoveryItem) {
+    if (!item.candidate || recoveryBusy || !recoveryItems) return
+    setRecoveryBusy(true)
+    try {
+      const previous = pendingRecovery.current
+      if (previous?.session.isDirty()) {
+        const path = await save({
+          title: 'Save Recovered Project As',
+          defaultPath: projectFilename(previous.session.getSnapshot().session.metadata.title),
+          filters: PROJECT_FILTER,
+        })
+        if (!path) return
+        if (!/\.pwnme$/i.test(path)) throw new ProjectPersistenceError('invalid_path', 'Invalid project extension.')
+        await previous.session.save(path)
+        try {
+          await nativeRecoveryTransport.delete(previous.session.getSnapshot().projectId, previous.protectedRecovery.snapshotId)
+        } catch (cause) {
+          recoveryError(cause)
+        }
+      }
+      const snapshot = item.candidate.snapshot
+      const next = new ProjectSession(createInitialEditorSession(snapshot.project.score, snapshot.source))
+      await next.restore(snapshot, null)
+      pendingRecovery.current = {
+        session: next,
+        protectedRecovery: {
+          snapshotId: item.candidate.metadata.snapshotId,
+          fingerprint: projectFingerprint(next.getSnapshot().session),
+          revision: 0,
+          originalPath: item.candidate.metadata.originalPath,
+        },
+      }
+      setHasPendingRecovery(true)
+      await advanceRecovery(recoveryItems.slice(1))
+    } catch (cause) {
+      console.error('Could not restore recovery:', cause)
+      setRecoveryWarning('The recovery could not be restored. Its data has been preserved.')
+    } finally {
+      setRecoveryBusy(false)
+    }
+  }
+
+  async function discardCandidate(item: RecoveryItem) {
+    if (recoveryBusy || !recoveryItems) return
+    setRecoveryBusy(true)
+    try {
+      await nativeRecoveryTransport.delete(item.id, item.candidate?.metadata.snapshotId ?? null)
+      await advanceRecovery(recoveryItems.slice(1))
+    } catch (cause) {
+      console.error('Could not discard recovery:', cause)
+      setRecoveryWarning('The recovery could not be discarded. Its data has been preserved.')
+    } finally {
+      setRecoveryBusy(false)
+    }
   }
 
   useEffect(() => {
@@ -247,6 +449,39 @@ function App() {
     setActiveSession(new ProjectSession(result))
   }
 
+  const warning = recoveryWarning && (
+    <aside className="recovery-warning" role="status">
+      <span>{recoveryWarning}</span>
+      <button type="button" onClick={() => setRecoveryWarning(null)}>Dismiss</button>
+    </aside>
+  )
+
+  if (startupBlocked) {
+    const item = recoveryItems?.[0]
+    return (
+      <main className="welcome-screen">
+        <section className="welcome-card" role="dialog" aria-modal="true" aria-labelledby="recovery-title">
+          <h1 id="recovery-title" ref={recoveryHeading} tabIndex={-1}>Project Recovery</h1>
+          {!item || !item.loaded ? <p role="status">Checking for recoverable projects…</p> : (
+            <>
+              <p>{item.candidate?.metadata.title || 'Unknown project'}</p>
+              <p>Original file: {item.candidate?.metadata.originalPath?.split(/[\\/]/).pop() || 'Not available'}</p>
+              <p>Original file availability: Unknown</p>
+              {item.candidate && <p>Recovered: {new Date(item.candidate.metadata.createdAt).toLocaleString()}</p>}
+              {hasPendingRecovery && <p>Recovering this project requires saving the previous recovery first.</p>}
+              {item.error && <p role="alert">{item.error}</p>}
+              <div className="browser-actions">
+                <button type="button" className="primary-button" disabled={recoveryBusy || !item.candidate} onClick={() => void recoverCandidate(item)}>Recover</button>
+                <button type="button" className="secondary-button" disabled={recoveryBusy} onClick={() => void discardCandidate(item)}>Discard Recovery</button>
+              </div>
+            </>
+          )}
+          {warning}
+        </section>
+      </main>
+    )
+  }
+
   if (session) {
     return (
       <>
@@ -257,6 +492,7 @@ function App() {
           browserFixture={!desktop}
           showProjectStatus={desktop}
         />
+        {warning}
         {error && (
           <div className="import-error-overlay" role="alert">
             <strong>Project operation failed</strong>
@@ -299,6 +535,7 @@ function App() {
           </div>
         )}
         {!desktop && <p className="browser-note">Browser preview only. Native MusicXML import requires the desktop app.</p>}
+        {warning}
         {busy && <p className="busy-indicator" role="status">Working…</p>}
         {error && <section className="import-diagnostics" role="alert"><strong>Project operation failed</strong><p>{error}</p></section>}
       </section>

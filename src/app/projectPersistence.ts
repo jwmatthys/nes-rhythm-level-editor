@@ -8,10 +8,12 @@ import {
 
 export type ProjectPersistenceErrorCode =
   | 'invalid_path'
+  | 'same_file'
   | 'invalid_request'
   | 'permission_denied'
   | 'not_found'
   | 'too_large'
+  | 'storage_full'
   | 'io_error'
   | 'durability_uncertain'
   | 'invalid_project'
@@ -33,12 +35,12 @@ export class ProjectPersistenceError extends Error {
 
 export interface ProjectFileTransport {
   read(path: string): Promise<Uint8Array>
-  write(path: string, bytes: Uint8Array): Promise<void>
+  write(path: string, bytes: Uint8Array, protectedPath?: string): Promise<void>
 }
 
 const NATIVE_ERROR_CODES: readonly ProjectPersistenceErrorCode[] = [
-  'invalid_path', 'invalid_request', 'permission_denied', 'not_found',
-  'too_large', 'io_error', 'durability_uncertain',
+  'invalid_path', 'same_file', 'invalid_request', 'permission_denied', 'not_found',
+  'too_large', 'storage_full', 'io_error', 'durability_uncertain',
 ]
 
 function nativeError(error: unknown): ProjectPersistenceError {
@@ -64,10 +66,13 @@ const nativeProjectFiles: ProjectFileTransport = {
       throw nativeError(error)
     }
   },
-  async write(path, bytes) {
+  async write(path, bytes, protectedPath) {
     try {
       await invoke<void>('write_project_file', bytes, {
-        headers: { 'project-path': encodeURIComponent(path) },
+        headers: {
+          'project-path': encodeURIComponent(path),
+          ...(protectedPath === undefined ? {} : { 'protected-project-path': encodeURIComponent(protectedPath) }),
+        },
       })
     } catch (error) {
       throw nativeError(error)
@@ -104,6 +109,7 @@ export async function saveProjectFile(
   path: string,
   project: ProjectContainer,
   files: ProjectFileTransport = nativeProjectFiles,
+  protectedPath?: string,
 ): Promise<void> {
   let bytes: Uint8Array
   try {
@@ -113,7 +119,7 @@ export async function saveProjectFile(
     throw invalidProject(error)
   }
   try {
-    await files.write(path, bytes)
+    await files.write(path, bytes, protectedPath)
   } catch (error) {
     throw nativeError(error)
   }

@@ -959,23 +959,31 @@ The project contains:
 
 ### 13.2 Container format
 
-The version 1 persistence library uses a ZIP container with stored
+The persistence library uses a ZIP container with stored
 (uncompressed) entries:
 
     manifest.json
     project.json
     source/original.musicxml  or  source/original.mxl
 
-The manifest identifies `pw-nes-editor-project`, version 1, the source entry,
-and SHA-256 digests of the project JSON and the original source bytes. The
+The manifest identifies `pw-nes-editor-project`, the format version, the source
+entry, and SHA-256 digests of the project JSON and the original source bytes.
+Version 2 additionally records a validated project UUID, generated on import
+and preserved across Save, Save As, and reopening. The
 project JSON contains the normalized score and editable project and view
 state. Serialization uses deterministic JSON and ZIP entry metadata.
 
 The reader limits the archive, JSON and source sizes; verifies the ZIP
 directory, entry checksums and manifest digests; and rejects extra, duplicate,
-unsafe, compressed or otherwise unsupported entries. Version 1 accepts only
-the stored ZIP subset written by this library. Compressed MXL input remains
+unsafe, compressed or otherwise unsupported entries. Versions 1 and 2 accept
+only the stored ZIP subset written by this library. Compressed MXL input remains
 byte-for-byte intact inside the stored source entry.
+
+Version 1 has no project identity. Opening a version 1 file requires saving
+an upgraded version 2 copy before editing; cancellation leaves the original
+unchanged. The native writer rejects the original path, including aliases
+resolved by filesystem canonicalization. Version 1 files remain readable by
+the container library, while older editor versions cannot read version 2.
 
 The typed project-file service serializes and validates a complete container
 before invoking the native write command, and validates bytes returned by the
@@ -1036,11 +1044,53 @@ a defense against a local process racing path or symlink changes.
 
 ### 13.4 Autosave
 
-Autosave project changes automatically.
+Capture unsaved project changes in application-managed recovery storage,
+separate from the manually saved project. Autosave never marks the session
+as manually saved or changes its associated path.
 
-Use debouncing to avoid excessive disk writes.
+Use a configurable internal debounce interval, initially 30 seconds after the
+latest persistent edit, to avoid excessive disk writes. Use the existing
+validated, self-contained project container, including the original source
+bytes; editable projectile arrangements remain recoverable even when invalid
+for export.
 
 Autosave must not interfere with active editing or playback.
+Recovery storage failures, including insufficient disk space, must be
+reported with a warning without interrupting ordinary editing.
+
+Each project has a stable recovery identity and at most one committed
+snapshot. A successful autosave atomically replaces that project's previous
+snapshot, preserving the previous valid snapshot if the autosave fails.
+Temporary files from interrupted writes may be cleaned up only when the last
+valid snapshot remains intact; they must not be offered as recovery candidates.
+Do not retain historical autosave versions.
+
+Coordinate writes per project using captured identities and revisions: an
+older autosave must never replace a newer committed snapshot, and a late
+autosave must not modify another project's recovery. Undo/redo remains an
+independent editor-session mechanism and is not recovery history.
+
+The implementation stores UUID-named recovery records in the application's
+data directory, outside the user's project files. Each record frames bounded
+JSON metadata (project and snapshot UUIDs, revision, timestamp, original
+path, and title) followed by the validated version 2 project container.
+Frontend commands address project UUIDs, not arbitrary paths. Snapshot UUID
+comparisons guard replacement and deletion, and writes for a session do not
+overlap.
+
+Replacement uses same-directory temporary writes and a synchronized hard-link
+backup of the previous record; failure attempts rollback and retains a backup
+if rollback fails. An unambiguous backup can be recovered if the primary is
+missing. Filesystems without hard-link support cannot replace an existing
+snapshot; the application warns and retains the previous record. On Windows,
+directory synchronization is unavailable. Filesystem and hardware durability
+remain subject to the limitations in section 13.3.
+
+The Tauri single-instance plugin attempts to activate the existing window.
+An independent exclusive OS file lock prevents a second instance from using
+the recovery store even if activation fails. If ownership or storage is
+unavailable, the editor warns and remains usable; a conflicting existing
+snapshot cannot be overwritten by a later retry.
 
 ### 13.5 Crash recovery
 
@@ -1053,6 +1103,34 @@ Recovery must distinguish:
 - Recovery snapshot.
 
 Never silently overwrite a newer valid project.
+
+Startup recovery presents explicit Recover and Discard Recovery choices;
+there is no deferred Not Now option. Exiting without making a choice is not
+an explicit discard. A recovered project remains dirty and must be saved
+through Save As; its original path is recovery metadata, not an authorized
+active save path.
+
+Candidates are validated individually before restoration. Corrupt or
+unsupported records remain available for explicit discard. For multiple
+candidates, the previously recovered session must be saved with Save As
+before recovering another; canceling or failing the save retains the
+unresolved snapshots. The last recovered session may remain open and dirty.
+
+There is no global maximum number of projects with snapshots. Do not delete
+unresolved snapshots because of age, project count, or storage consumption.
+Discard Recovery deletes only the selected project's snapshot, and a failed
+deletion must be reported without claiming success. Restoration alone does
+not delete the snapshot.
+
+A successful manual Save or Save As may retire a snapshot only when the
+saved project demonstrably includes all changes protected by that snapshot.
+Coordinate cleanup with in-flight writes so a manual save cannot delete a
+newer snapshot. Explicitly discarding unsaved changes may retire the
+corresponding snapshot when safe. Failed saves, failed restoration, canceled
+operations, and failed project replacement must preserve relevant recovery
+data. Project replacement must not affect other projects' snapshots. The
+current implementation retains the snapshot when unsaved changes are
+discarded during project replacement.
 
 ### 13.6 Single-project ownership
 

@@ -4,9 +4,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { message, open, save } from '@tauri-apps/plugin-dialog'
 import preview from './app/fixtures/preview-score.json'
 import { importMusicXmlWithSource } from './importer/musicXmlImporter'
-import { deserializeProjectContainer } from './app/projectContainer'
+import { deserializeProjectContainer, serializeProjectContainer } from './app/projectContainer'
 import { createInitialEditorSession } from './app/editorSession'
-import { ProjectSession } from './app/projectSession'
+import { createProjectSnapshot, ProjectSession } from './app/projectSession'
 import type { NormalizedScore } from './domain/types'
 import App from './App'
 
@@ -43,13 +43,54 @@ class TestResizeObserver implements ResizeObserver {
 vi.stubGlobal('ResizeObserver', TestResizeObserver)
 
 let files: Map<string, Uint8Array>
+let recoveryFiles: Map<string, Uint8Array>
+
+function recoveryRecord(metadata: object, bytes: Uint8Array): Uint8Array {
+  const header = new TextEncoder().encode(JSON.stringify(metadata))
+  const record = new Uint8Array(4 + header.length + bytes.length)
+  new DataView(record.buffer).setUint32(0, header.length, true)
+  record.set(header, 4)
+  record.set(bytes, 4 + header.length)
+  return record
+}
+
+async function addRecovery(tempo = 180): Promise<string> {
+  const project = new ProjectSession(createInitialEditorSession(preview as NormalizedScore, {
+    kind: 'mxl', bytes: new Uint8Array([0x50, 0x4b, 0xff]),
+  }))
+  project.dispatch({ type: 'set-tempo', tempo })
+  const state = project.getSnapshot()
+  const snapshot = await createProjectSnapshot(state.session, state.projectId)
+  recoveryFiles.set(state.projectId, recoveryRecord({
+    projectId: state.projectId, snapshotId: crypto.randomUUID(), revision: state.revision,
+    createdAt: '2026-01-01T00:00:00.000Z', originalPath: '/missing.pwnme', title: state.session.metadata.title,
+  }, await serializeProjectContainer(snapshot)))
+  return state.projectId
+}
+
 beforeEach(() => {
   files = new Map()
+  recoveryFiles = new Map()
   mocks.onCloseRequested.mockResolvedValue(vi.fn())
   mocks.listen.mockResolvedValue(vi.fn())
   mocks.setTitle.mockResolvedValue(undefined)
   mocks.destroy.mockResolvedValue(undefined)
   mocks.invoke.mockImplementation(async (command: string, args: unknown, options?: { headers: Record<string, string> }) => {
+    if (command === 'list_recoveries') return [...recoveryFiles.keys()]
+    if (command === 'read_recovery' && typeof args === 'object' && args !== null && 'id' in args) {
+      const contents = recoveryFiles.get(String(args.id))
+      if (!contents) throw new Error('Recovery unavailable')
+      return contents.slice().buffer
+    }
+    if (command === 'delete_recovery' && typeof args === 'object' && args !== null && 'id' in args) {
+      recoveryFiles.delete(String(args.id))
+      return
+    }
+    if (command === 'write_recovery' && args instanceof Uint8Array) {
+      const metadata = JSON.parse(decodeURIComponent(options!.headers['recovery-metadata']))
+      recoveryFiles.set(metadata.projectId, recoveryRecord(metadata, args))
+      return
+    }
     if (command === 'write_project_file') {
       if (!(args instanceof Uint8Array)) throw new Error('Expected bytes')
       files.set(decodeURIComponent(options!.headers['project-path']), args.slice())
@@ -72,7 +113,7 @@ afterEach(() => { cleanup(); vi.resetAllMocks() })
 async function importProject() {
   vi.mocked(open).mockResolvedValueOnce('/source.musicxml')
   render(<App />)
-  fireEvent.click(screen.getByRole('button', { name: 'New Project' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'New Project' }))
   return await screen.findByRole('combobox', { name: 'Tempo' }) as HTMLSelectElement
 }
 
@@ -96,10 +137,146 @@ async function firstSave(path = '/first.pwnme') {
   await waitFor(() => expect(screen.getByText(path.split('/').pop()!)).toBeTruthy())
 }
 
+describe('startup recovery', () => {
+  it('restores a dirty project and requires Save As before retiring its snapshot', async () => {
+    const id = await addRecovery()
+    render(<App />)
+    expect(await screen.findByRole('heading', { name: 'Project Recovery' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'New Project' })).toBeNull()
+    expect(await screen.findByText('Original file: missing.pwnme')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Recover' }))
+    const tempo = await screen.findByRole('combobox', { name: 'Tempo' }) as HTMLSelectElement
+    expect(tempo.value).toBe('180')
+    expect(screen.getByText('Untitled *')).toBeTruthy()
+    expect(recoveryFiles.has(id)).toBe(true)
+    vi.mocked(save).mockResolvedValueOnce('/recovered.pwnme')
+    chooseFileAction('Save Project')
+    await waitFor(() => expect(files.has('/recovered.pwnme')).toBe(true))
+    await waitFor(() => expect(recoveryFiles.has(id)).toBe(false))
+    expect(vi.mocked(save).mock.calls[0][0]).toMatchObject({ title: 'Save Project As' })
+    expect((await deserializeProjectContainer(files.get('/recovered.pwnme')!)).source.bytes)
+      .toEqual(new Uint8Array([0x50, 0x4b, 0xff]))
+  })
+
+  it('preserves unresolved data on close and deletes only an explicitly discarded candidate', async () => {
+    const first = await addRecovery()
+    const second = await addRecovery(210)
+    render(<App />)
+    await screen.findByRole('button', { name: 'Discard Recovery' })
+    const closeRequested = mocks.onCloseRequested.mock.calls[0][0]
+    await act(async () => { closeRequested({ preventDefault: vi.fn() }) })
+    expect(mocks.destroy).toHaveBeenCalledOnce()
+    expect(recoveryFiles.size).toBe(2)
+    fireEvent.click(screen.getByRole('button', { name: 'Discard Recovery' }))
+    await waitFor(() => expect(recoveryFiles.size).toBe(1))
+    expect(recoveryFiles.has(first) !== recoveryFiles.has(second)).toBe(true)
+    expect(screen.getByRole('heading', { name: 'Project Recovery' })).toBeTruthy()
+  })
+
+  it('saves an earlier recovery before opening a second one', async () => {
+    const first = await addRecovery()
+    const second = await addRecovery(210)
+    render(<App />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Recover' }))
+    await waitFor(() => expect((screen.getByRole('button', { name: 'Recover' }) as HTMLButtonElement).disabled).toBe(false))
+    vi.mocked(save).mockResolvedValueOnce(null).mockResolvedValueOnce('/first-recovered.pwnme')
+    fireEvent.click(screen.getByRole('button', { name: 'Recover' }))
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(1))
+    expect(recoveryFiles.size).toBe(2)
+    await waitFor(() => expect((screen.getByRole('button', { name: 'Recover' }) as HTMLButtonElement).disabled).toBe(false))
+    fireEvent.click(screen.getByRole('button', { name: 'Recover' }))
+    await screen.findByRole('combobox', { name: 'Tempo' })
+    expect(files.has('/first-recovered.pwnme')).toBe(true)
+    expect(recoveryFiles.size).toBe(1)
+    expect(recoveryFiles.has(first) !== recoveryFiles.has(second)).toBe(true)
+    expect(screen.getByText('Untitled *')).toBeTruthy()
+  })
+
+  it('preserves both candidates if saving an earlier recovery fails', async () => {
+    const first = await addRecovery()
+    const second = await addRecovery(210)
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    render(<App />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Recover' }))
+    await waitFor(() => expect((screen.getByRole('button', { name: 'Recover' }) as HTMLButtonElement).disabled).toBe(false))
+    vi.mocked(save).mockResolvedValueOnce('/first-recovered.pwnme')
+    mocks.invoke.mockRejectedValueOnce({ code: 'permission_denied', message: 'denied' })
+    fireEvent.click(screen.getByRole('button', { name: 'Recover' }))
+    expect(await screen.findByText('The recovery could not be restored. Its data has been preserved.')).toBeTruthy()
+    expect(recoveryFiles.has(first)).toBe(true)
+    expect(recoveryFiles.has(second)).toBe(true)
+    expect(files.has('/first-recovered.pwnme')).toBe(false)
+    log.mockRestore()
+  })
+
+  it('preserves a validated candidate when session restoration fails', async () => {
+    const id = await addRecovery()
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const restore = vi.spyOn(ProjectSession.prototype, 'restore').mockRejectedValueOnce(new Error('restore failed'))
+    render(<App />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Recover' }))
+    expect(await screen.findByText('The recovery could not be restored. Its data has been preserved.')).toBeTruthy()
+    expect(recoveryFiles.has(id)).toBe(true)
+    expect(screen.getByRole('heading', { name: 'Project Recovery' })).toBeTruthy()
+    restore.mockRestore()
+    log.mockRestore()
+  })
+
+  it('keeps damaged recovery data when discard fails', async () => {
+    const id = crypto.randomUUID()
+    recoveryFiles.set(id, new Uint8Array([1, 2, 3]))
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    render(<App />)
+    expect(await screen.findByText('This recovery is damaged or unavailable.')).toBeTruthy()
+    expect((screen.getByRole('button', { name: 'Recover' }) as HTMLButtonElement).disabled).toBe(true)
+    mocks.invoke.mockRejectedValueOnce({ code: 'permission_denied', message: 'denied' })
+    fireEvent.click(screen.getByRole('button', { name: 'Discard Recovery' }))
+    expect(await screen.findByText('The recovery could not be discarded. Its data has been preserved.')).toBeTruthy()
+    expect(recoveryFiles.has(id)).toBe(true)
+    log.mockRestore()
+  })
+})
+
 describe('manual project workflow', () => {
+  it('requires an upgraded copy before editing a legacy project', async () => {
+    const original = new ProjectSession(createInitialEditorSession(preview as NormalizedScore, {
+      kind: 'musicxml', bytes: new Uint8Array([1, 2, 3]),
+    }))
+    const legacy = await serializeProjectContainer(await createProjectSnapshot(original.getSnapshot().session))
+    files.set('/legacy.pwnme', legacy.slice())
+    vi.mocked(open).mockResolvedValueOnce('/legacy.pwnme')
+    vi.mocked(message).mockResolvedValueOnce('Save a Copy')
+    vi.mocked(save).mockResolvedValueOnce('/copy.pwnme')
+    render(<App />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Open Project' }))
+    await screen.findByRole('combobox', { name: 'Tempo' })
+    expect(files.get('/legacy.pwnme')).toEqual(legacy)
+    const upgraded = await deserializeProjectContainer(files.get('/copy.pwnme')!)
+    expect(upgraded.projectId).toBeDefined()
+    const write = mocks.invoke.mock.calls.find(([command]) => command === 'write_project_file')
+    expect(write?.[2].headers['protected-project-path']).toBe(encodeURIComponent('/legacy.pwnme'))
+  })
+
+  it('does not open or modify a legacy project when its upgrade is cancelled', async () => {
+    const original = new ProjectSession(createInitialEditorSession(preview as NormalizedScore, {
+      kind: 'musicxml', bytes: new Uint8Array([1, 2, 3]),
+    }))
+    const legacy = await serializeProjectContainer(await createProjectSnapshot(original.getSnapshot().session))
+    files.set('/legacy.pwnme', legacy.slice())
+    vi.mocked(open).mockResolvedValueOnce('/legacy.pwnme')
+    vi.mocked(message).mockResolvedValueOnce('Cancel')
+    render(<App />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Open Project' }))
+    await waitFor(() => expect(message).toHaveBeenCalledOnce())
+    expect(screen.getByRole('button', { name: 'Open Project' })).toBeTruthy()
+    expect(files.get('/legacy.pwnme')).toEqual(legacy)
+    expect(save).not.toHaveBeenCalled()
+  })
+
   it('uses native project menu commands without an editor File button', async () => {
     vi.mocked(open).mockResolvedValueOnce('/source.musicxml')
     render(<App />)
+    await screen.findByRole('button', { name: 'New Project' })
     chooseFileAction('New Project')
     await screen.findByRole('combobox', { name: 'Tempo' })
     expect(screen.queryByText('File')).toBeNull()
@@ -128,7 +305,7 @@ describe('manual project workflow', () => {
     let cancel!: (value: null) => void
     vi.mocked(open).mockReturnValueOnce(new Promise<null>((resolve) => { cancel = resolve }))
     render(<App />)
-    const button = screen.getByRole('button', { name: 'New Project' })
+    const button = await screen.findByRole('button', { name: 'New Project' })
     fireEvent.click(button)
     fireEvent.click(button)
     expect(open).toHaveBeenCalledOnce()
@@ -230,7 +407,7 @@ describe('manual project workflow', () => {
     await stored.save('/existing.pwnme')
     vi.mocked(open).mockResolvedValueOnce('/existing.pwnme')
     render(<App />)
-    fireEvent.click(screen.getByRole('button', { name: 'Open Project' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Open Project' }))
     await screen.findByRole('combobox', { name: 'Tempo' })
     expect(screen.getByText('existing.pwnme')).toBeTruthy()
     expect(screen.getByText('Untitled')).toBeTruthy()
@@ -312,12 +489,12 @@ describe('manual project workflow', () => {
       source: { kind: 'musicxml', bytes: new Uint8Array() },
     })
     render(<App />)
-    fireEvent.click(screen.getByRole('button', { name: 'New Project' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'New Project' }))
     await screen.findByRole('combobox', { name: 'Tempo' })
     vi.mocked(save).mockResolvedValueOnce('/bad.pwnme')
     chooseFileAction('Save Project')
     expect((await screen.findByRole('alert')).textContent).toContain('data is invalid')
-    expect(mocks.invoke).not.toHaveBeenCalled()
+    expect(mocks.invoke.mock.calls.filter(([command]) => command === 'write_project_file')).toHaveLength(0)
     expect(files.size).toBe(0)
   })
 

@@ -916,6 +916,22 @@ button:disabled {
   margin-top: 0.7rem;
 }
 
+.recovery-warning {
+  position: fixed;
+  left: 1rem;
+  bottom: 1rem;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  max-width: min(500px, calc(100vw - 2rem));
+  padding: 0.75rem;
+  border: 1px solid #d88a83;
+  border-radius: 8px;
+  color: var(--ink);
+  background: var(--surface);
+}
+
 @media (max-width: 900px) {
   :root {
     --track-label-width: 230px;

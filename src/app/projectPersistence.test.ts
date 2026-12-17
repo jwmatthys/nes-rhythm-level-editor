@@ -80,7 +80,7 @@ describe('project file service', () => {
     await saveProjectFile('/user/score.pwnme', fixture())
     const entries = unzipSync(archive)
     const manifest: Record<string, unknown> = JSON.parse(strFromU8(entries['manifest.json']))
-    manifest.formatVersion = 2
+    manifest.formatVersion = 3
     entries['manifest.json'] = strToU8(JSON.stringify(manifest))
     invoke.mockResolvedValueOnce(zipSync(entries, { level: 0, mtime: new Date(2000, 0, 1) }).buffer)
     await expect(loadProjectFile('/user/score.pwnme')).rejects.toMatchObject({ code: 'unsupported_version' })

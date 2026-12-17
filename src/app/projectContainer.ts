@@ -4,7 +4,8 @@ import type { EditorProjectData } from '../domain/types'
 import { assertProjectData } from './projectData'
 
 const FORMAT = 'pw-nes-editor-project'
-const VERSION = 1
+const CURRENT_VERSION = 2
+const PROJECT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
 const MAX_SOURCE_BYTES = 100 * 1024 * 1024
 const MAX_PROJECT_BYTES = 32 * 1024 * 1024
 const MAX_MANIFEST_BYTES = 4096
@@ -17,15 +18,20 @@ const MXL = 'source/original.mxl'
 export interface ProjectContainer {
   project: EditorProjectData
   source: { kind: 'musicxml' | 'mxl'; bytes: Uint8Array }
+  projectId?: string
 }
 
-interface Manifest {
+interface ManifestBase {
   format: typeof FORMAT
-  formatVersion: typeof VERSION
   source: typeof XML | typeof MXL
   sourceSha256: string
   projectSha256: string
 }
+
+type Manifest = ManifestBase & (
+  | { formatVersion: 1 }
+  | { formatVersion: typeof CURRENT_VERSION; projectId: string }
+)
 
 export class UnsupportedProjectVersionError extends Error {}
 
@@ -68,20 +74,29 @@ function parseManifest(value: unknown): Manifest {
   }
   const manifest = value
   if (manifest.format !== FORMAT) throw new Error('Unsupported project format.')
-  if (manifest.formatVersion !== VERSION) throw new UnsupportedProjectVersionError('Unsupported project format version.')
-  if (Object.keys(manifest).sort().join(',') !== 'format,formatVersion,projectSha256,source,sourceSha256' ||
+  if (manifest.formatVersion !== 1 && manifest.formatVersion !== CURRENT_VERSION) {
+    throw new UnsupportedProjectVersionError('Unsupported project format version.')
+  }
+  const keys = manifest.formatVersion === 1
+    ? 'format,formatVersion,projectSha256,source,sourceSha256'
+    : 'format,formatVersion,projectId,projectSha256,source,sourceSha256'
+  if (Object.keys(manifest).sort().join(',') !== keys ||
+    (manifest.formatVersion === CURRENT_VERSION &&
+      (typeof manifest.projectId !== 'string' || !PROJECT_ID.test(manifest.projectId))) ||
     (manifest.source !== XML && manifest.source !== MXL) ||
     typeof manifest.sourceSha256 !== 'string' || !/^[0-9a-f]{64}$/.test(manifest.sourceSha256) ||
     typeof manifest.projectSha256 !== 'string' || !/^[0-9a-f]{64}$/.test(manifest.projectSha256)) {
     throw new Error('Project manifest is malformed.')
   }
-  return {
+  const base: ManifestBase = {
     format: FORMAT,
-    formatVersion: VERSION,
     source: manifest.source,
     sourceSha256: manifest.sourceSha256,
     projectSha256: manifest.projectSha256,
   }
+  if (manifest.formatVersion === 1) return { ...base, formatVersion: 1 }
+  if (typeof manifest.projectId !== 'string') throw new Error('Project manifest is malformed.')
+  return { ...base, formatVersion: CURRENT_VERSION, projectId: manifest.projectId }
 }
 
 interface ZipEntry {
@@ -165,6 +180,9 @@ function readEntries(bytes: Uint8Array): Map<string, Uint8Array> {
 
 export async function serializeProjectContainer(container: ProjectContainer): Promise<Uint8Array> {
   assertProjectData(container.project)
+  if (container.projectId !== undefined && !PROJECT_ID.test(container.projectId)) {
+    throw new Error('Project identifier is malformed.')
+  }
   if ((container.source.kind !== 'musicxml' && container.source.kind !== 'mxl') ||
     !(container.source.bytes instanceof Uint8Array) || container.source.bytes.length === 0 ||
     container.source.bytes.length > MAX_SOURCE_BYTES) {
@@ -174,13 +192,15 @@ export async function serializeProjectContainer(container: ProjectContainer): Pr
   if (project.length > MAX_PROJECT_BYTES) throw new Error('Project data exceeds the size limit.')
   const source = container.source.kind === 'mxl' ? MXL : XML
   const sourceBytes = container.source.bytes.slice()
-  const manifest: Manifest = {
+  const base: ManifestBase = {
     format: FORMAT,
-    formatVersion: VERSION,
     source,
     sourceSha256: await sha256(sourceBytes),
     projectSha256: await sha256(project),
   }
+  const manifest: Manifest = container.projectId === undefined
+    ? { ...base, formatVersion: 1 }
+    : { ...base, formatVersion: CURRENT_VERSION, projectId: container.projectId }
   return zipSync({
     [MANIFEST]: strToU8(deterministicStringify(manifest)),
     [PROJECT]: project,
@@ -204,5 +224,6 @@ export async function deserializeProjectContainer(bytes: Uint8Array): Promise<Pr
   return {
     project,
     source: { kind: manifest.source === MXL ? 'mxl' : 'musicxml', bytes: source.slice() },
+    ...(manifest.formatVersion === CURRENT_VERSION ? { projectId: manifest.projectId } : {}),
   }
 }

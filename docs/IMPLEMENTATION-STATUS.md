@@ -125,8 +125,8 @@ Deferred at the end of Phase 4:
 
 ## Phase 5 — Projectile Editing
 
-Status: in progress; native clipboard and complete interaction verification
-remain outstanding.
+Status: tentatively complete; the main projectile-editing implementation is
+finished and the interface has been reviewed and refined by the user.
 
 Implemented:
 
@@ -134,28 +134,41 @@ Implemented:
   selection, movement, deletion, and immediate scheduling diagnostics.
 - Versioned projectile clipboard data with Tauri clipboard integration and a
   browser clipboard fallback; bounded transactional undo and redo.
-- Borderless unselected markers, a thin white selected-marker border, a
-  theme-aware trajectory indicator, and centered warning exclamation marks.
-- Undoable deletion by dragging projectiles off the track and dismissible
-  capacity warnings anchored below the first affected projectile.
+- Compact downward-pointing markers, borderless when unselected and outlined
+  with a thin white border when selected; theme-aware trajectory indicators.
+- An eight-segment radial trajectory and speed menu, accessible by right-click
+  or macOS Command-click, with no Delete command. An outside click dismisses
+  the menu without activating the underlying control.
+- Undoable deletion of a projectile or selected group by dragging vertically
+  off the lane; centered warning exclamation marks and dismissible capacity
+  warnings anchored near the first affected projectile.
+- Aligned timeline lanes, a proportional rounded scrollbar, and zoom bounded
+  by a full-song view.
 - Snapping to 48 ticks, including a projectile arriving exactly at the
   composition end, as explicitly chosen for this phase.
 - A single click on empty space places a projectile even with an existing
   selection; Escape clears selection when no gesture or menu is active.
 
+User-reviewed:
+
+- The projectile interface and its subsequent interaction refinements.
+
 Verified locally:
 
-- TypeScript checking, lint, all 74 Vitest tests, the frontend production
-  build, and the Rust check passed.
-- Browser-preview checks covered placement, editing, movement, and the
-  hover indicator. Clipboard interaction tests use mocked clipboard adapters.
+- TypeScript checking, lint, 98 Vitest tests, and the frontend production
+  build passed after the latest Phase 5 refinements. The earlier Phase 5 Rust
+  check also passed.
+- Browser-preview checks covered placement, editing, movement, deletion,
+  warnings, selector dismissal, scrolling, zoom, and the hover indicator.
+  Clipboard interaction tests use mocked clipboard adapters.
 - `tauri:dev` compiled and launched, and the Tauri app and DMG bundled
   successfully on macOS Apple Silicon with the clipboard plugin registered.
 
 Not yet verified:
 
-- Native clipboard operation and native keyboard/focus behavior.
-- Complete Phase 5 interaction and cross-platform desktop verification.
+- Native clipboard operation and complete native keyboard/focus behavior were
+  not verified end-to-end in the Phase 5 implementation session.
+- Complete cross-platform desktop interaction verification.
 - The trajectory-distance mapping's game parity remains unconfirmed, as noted
   in Phase 2.
 
@@ -163,3 +176,35 @@ Deferred:
 
 - Playback, audio preview, note editing, project persistence, exports, and
   later roadmap features.
+
+## Phase 6 — Project Persistence
+
+Status: in progress; project saving and opening are not yet available.
+
+Implemented so far:
+
+- A standalone version 1 ZIP container library with structural validation and
+  original MusicXML or MXL byte preservation.
+- A typed project-file service and native, scope-checked binary read/write
+  commands. Writes use same-directory temporary files and atomic replacement;
+  Unix directory synchronization failures are reported separately after
+  replacement. The service is not connected to the editor or file dialogs.
+- Container tests covering round trips, integrity and malformed archives.
+
+Verified locally:
+
+- TypeScript checking, lint, 120 Vitest tests, the frontend build, and the Rust
+  check passed.
+- Eight native filesystem and mocked-Tauri IPC tests passed on macOS, covering
+  scoped access, binary transfer, replacement, and failed-write cleanup.
+- The macOS Apple Silicon Tauri application and DMG built successfully.
+- The service has not been exercised through a desktop UI. Windows and Linux
+  filesystem and replacement behavior remain unverified.
+
+Remaining work includes editor integration, Save and Open dialogs, external
+change detection, autosave and recovery, metadata, recent projects, and
+multi-window coordination and verification.
+
+MusicXML reimport is explicitly deferred beyond Phase 6 and the initial
+release. The previously added standalone reconciliation helper remains
+unintegrated. The container retains the original source for future use.

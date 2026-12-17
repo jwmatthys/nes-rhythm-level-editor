@@ -23,6 +23,11 @@
       "csp": null
     }
   },
+  "plugins": {
+    "fs": {
+      "scopeDroppedPaths": false
+    }
+  },
   "bundle": {
     "active": true,
     "targets": "all",

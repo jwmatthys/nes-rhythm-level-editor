@@ -3,12 +3,9 @@ export function deterministicStringify(value: unknown): string {
     if (Array.isArray(item)) return item.map(sort)
     if (item !== null && typeof item === 'object') {
       const record = item as Record<string, unknown>
-      return Object.keys(record)
-        .sort()
-        .reduce<Record<string, unknown>>((sorted, key) => {
-          sorted[key] = sort(record[key])
-          return sorted
-        }, {})
+      return Object.fromEntries(
+        Object.keys(record).sort().map((key) => [key, sort(record[key])]),
+      )
     }
     return item
   }

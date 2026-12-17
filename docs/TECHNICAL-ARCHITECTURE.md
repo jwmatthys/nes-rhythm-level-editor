@@ -86,8 +86,8 @@ Users may modify:
 
 Users may not modify imported note pitches, onsets, or durations.
 
-Reimporting MusicXML replaces the normalized musical source through
-an explicit, undoable operation.
+Future MusicXML reimport replaces the normalized musical source through
+an explicit, undoable operation; it is deferred beyond the initial release.
 
 ### 2.4 Game independence
 
@@ -706,7 +706,7 @@ The following count as one transaction:
 - Group paste.
 - Group deletion.
 - Group movement.
-- MusicXML reimport.
+- MusicXML reimport (future enhancement).
 
 ### 10.3 History
 
@@ -963,23 +963,57 @@ The project contains:
 
 ### 13.2 Container format
 
-A ZIP-based container is the initial recommended approach.
+The version 1 persistence library uses a ZIP container with stored
+(uncompressed) entries:
 
-Possible contents:
-
+    manifest.json
     project.json
-    source.musicxml
-    normalized-music.json
+    source/original.musicxml  or  source/original.mxl
 
-The exact container schema must be versioned and documented.
+The manifest identifies `pw-nes-editor-project`, version 1, the source entry,
+and SHA-256 digests of the project JSON and the original source bytes. The
+project JSON contains the normalized score and editable project and view
+state. Serialization uses deterministic JSON and ZIP entry metadata.
+
+The reader limits the archive, JSON and source sizes; verifies the ZIP
+directory, entry checksums and manifest digests; and rejects extra, duplicate,
+unsafe, compressed or otherwise unsupported entries. Version 1 accepts only
+the stored ZIP subset written by this library. Compressed MXL input remains
+byte-for-byte intact inside the stored source entry.
+
+The typed project-file service serializes and validates a complete container
+before invoking the native write command, and validates bytes returned by the
+native read command before exposing a project. The native commands transport
+opaque bytes; callers must use the typed service rather than invoking them
+directly. The service does not change editor state.
 
 ### 13.3 Atomic saving
 
-Write updated project data to a temporary file.
+Native project reads and writes accept only absolute `.pwnme` paths authorized
+by Tauri's filesystem scope, including paths selected by the native dialog.
+No general filesystem plugin commands or static filesystem paths are granted
+to the frontend, and dropped paths are not automatically scoped. The existing
+dialog can authorize a selected directory, so its scope may include files
+within that directory. Filesystem scope is application-wide; per-window
+ownership is not yet implemented.
 
-Validate successful serialization before replacing the existing file.
+The native writer creates a unique temporary file in the destination
+directory, writes and synchronizes its contents, then uses `tempfile`'s
+replacement operation. It uses rename on Unix and `MoveFileExW` with
+replacement on Windows. The old destination is not removed first; errors
+before replacement leave it intact and trigger temporary-file cleanup. Cleanup
+errors are reported. On Unix the containing directory is synchronized after
+replacement; if that fails, `durability_uncertain` explicitly reports that
+the replacement occurred but its durability is unknown. Windows directory
+synchronization is not implemented. Filesystem and hardware guarantees vary,
+and macOS `F_FULLFSYNC` is not used.
 
-Use atomic replacement where supported.
+Existing file permissions are copied to the replacement, but other metadata
+such as ACLs and extended attributes is not preserved. Symbolic-link
+destinations are rejected. The service does not detect external modifications
+or coordinate concurrent writers; those protections and dialog/UI integration
+remain future work. The native scope check and path operations do not provide
+a defense against a local process racing path or symlink changes.
 
 ### 13.4 Autosave
 
@@ -1012,7 +1046,11 @@ overwriting the same project without conflict handling.
 
 ---
 
-## 14. Reimport Architecture
+## 14. Reimport Architecture (Deferred)
+
+MusicXML reimport is a future enhancement, not a Phase 6 or initial-release
+requirement. The following sections describe intended future behavior; the
+existing standalone reconciliation helper is not integrated into the editor.
 
 ### 14.1 Transactional replacement
 
@@ -1552,7 +1590,7 @@ Implementation should proceed through independently verifiable phases.
 - Implement Save and Save As.
 - Implement autosave.
 - Implement crash recovery.
-- Implement MusicXML reimport.
+- Implement project metadata and recent projects.
 - Implement multi-window project management.
 
 ### Phase 7: NES audio preview

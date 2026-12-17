@@ -27,7 +27,7 @@ The editor provides:
 4. Authentic NES audio preview.
 5. Projectile placement and editing.
 6. Immediate validation of gameplay constraints.
-7. Project saving, reimporting, and undo/redo.
+7. Project saving and undo/redo.
 8. Reusable NES Music export.
 9. NES Rhythm Game Level export.
 10. Playable NES preview through a configured game repository.
@@ -419,7 +419,7 @@ Users cannot:
 - Change imported pitches.
 - Change imported note durations.
 
-Music is revised externally and reimported.
+MusicXML reimport is a deferred future enhancement.
 
 Track assignments and NES playback settings remain editable.
 
@@ -1002,7 +1002,7 @@ Include:
 - Tempo changes.
 - Staff assignments.
 - Instrument settings.
-- MusicXML reimport.
+- MusicXML reimport (future enhancement).
 - Project metadata changes.
 
 ### 14.3 Transaction boundaries
@@ -1011,7 +1011,7 @@ A completed drag is one operation.
 
 A group paste is one operation.
 
-A MusicXML reimport is one operation.
+In the future, a MusicXML reimport is one operation.
 
 Undo must restore overwritten projectiles and associated state.
 
@@ -1039,7 +1039,7 @@ This includes:
 - Tempo change.
 - Paste.
 - Undo/redo.
-- MusicXML reimport.
+- MusicXML reimport (future enhancement).
 
 ### 15.2 Capacity
 
@@ -1364,7 +1364,10 @@ Recovery must not silently overwrite a newer valid project file.
 
 ---
 
-## 21. Reimporting MusicXML
+## 21. Reimporting MusicXML (Deferred)
+
+Reimport is not part of Phase 6 or the initial release. This section describes
+the intended behavior of a future enhancement.
 
 ### 21.1 Reimport command
 
@@ -1776,7 +1779,6 @@ The initial editor includes:
 - Undo/redo.
 - Immediate projectile validation.
 - Project saving and autosave.
-- MusicXML reimport.
 - Project metadata.
 - NES Music export.
 - NES Rhythm Game Level export.
@@ -1789,6 +1791,7 @@ The initial editor includes:
 
 The following are outside the initial editor scope:
 
+- MusicXML reimport.
 - Editing imported musical notes.
 - Musical FX.
 - Arpeggios.
@@ -1878,8 +1881,6 @@ could eventually support them.
 - Autosave preserves edits.
 - Save As creates an independent project.
 - Undo/redo works across editing operations.
-- Reimport preserves projectile ticks and selected tempo.
-- Invalid reimport leaves the project unchanged.
 
 ### 33.8 Export
 

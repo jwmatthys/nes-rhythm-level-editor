@@ -20,6 +20,7 @@
     "@tauri-apps/plugin-clipboard-manager": "^2.5.0",
     "@tauri-apps/plugin-dialog": "^2.9.0",
     "@tauri-apps/plugin-shell": "^2.6.0",
+    "fflate": "^0.8.2",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },

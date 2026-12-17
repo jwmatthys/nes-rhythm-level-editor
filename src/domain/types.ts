@@ -87,7 +87,6 @@ export interface EditorViewState {
   playheadTick: number
   horizontalScroll: number
   zoom: number
-  selectedProjectileIds: readonly string[]
 }
 
 export interface TrackPreviewState {
@@ -97,15 +96,13 @@ export interface TrackPreviewState {
 }
 
 export interface EditorProjectData {
-  format: 'pw-nes-editor-project'
-  formatVersion: 1
-  embeddedMusicXml: string
   score: NormalizedScore
-  channelConfiguration: NESChannelConfiguration
+  tempo: number
+  channels: NESChannelConfiguration
   projectiles: readonly ProjectileEvent[]
   metadata: CompositionMetadata
-  levelDifficulty: LevelDifficulty
-  viewState: EditorViewState
+  difficulty: LevelDifficulty
+  view: EditorViewState
   previewTracks: Readonly<Record<ChannelId, TrackPreviewState>>
 }
 

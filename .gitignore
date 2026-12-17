@@ -52,3 +52,8 @@ dist-ssr
 # Tauri and Rust build output
 src-tauri/target/
 src-tauri/binaries/pw-musicxml-importer*
+
+# PyInstaller and Python build output
+build/
+__pycache__/
+*.pyc

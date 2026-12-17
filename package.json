@@ -17,6 +17,7 @@
     "importer:build": "python3 scripts/build_importer.py"
   },
   "dependencies": {
+    "@tauri-apps/plugin-clipboard-manager": "^2.5.0",
     "@tauri-apps/plugin-dialog": "^2.9.0",
     "@tauri-apps/plugin-shell": "^2.6.0",
     "react": "^19.3.1",

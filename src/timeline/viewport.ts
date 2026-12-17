@@ -59,10 +59,14 @@ export function clampScroll(
   return Math.max(0, Math.min(Number.isFinite(scrollX) ? scrollX : 0, maxScroll))
 }
 
-export function clampPixelsPerTick(pixelsPerTick: number): number {
+export function clampPixelsPerTick(pixelsPerTick: number, viewport: TimelineViewport): number {
+  const minimum = viewport.viewportWidth > 0 && viewport.durationTicks > 0
+    ? viewport.viewportWidth / viewport.durationTicks
+    : MIN_PIXELS_PER_TICK
+  const maximum = MAX_PIXELS_PER_TICK * Math.max(1, minimum)
   return Math.max(
-    MIN_PIXELS_PER_TICK,
-    Math.min(MAX_PIXELS_PER_TICK, Number.isFinite(pixelsPerTick) ? pixelsPerTick : 1),
+    minimum,
+    Math.min(maximum, Number.isFinite(pixelsPerTick) ? pixelsPerTick : 1),
   )
 }
 
@@ -71,7 +75,7 @@ export function zoomAroundAnchor(
   requestedPixelsPerTick: number,
   anchorX: number,
 ): TimelineViewport {
-  const pixelsPerTick = clampPixelsPerTick(requestedPixelsPerTick)
+  const pixelsPerTick = clampPixelsPerTick(requestedPixelsPerTick, viewport)
   const anchorTick = xToTick(anchorX, viewport.scrollX, viewport.pixelsPerTick)
   const scrollX = clampScroll(
     anchorTick * pixelsPerTick - anchorX,
@@ -87,14 +91,18 @@ export function resizeViewport(
   viewportWidth: number,
 ): TimelineViewport {
   const width = Math.max(0, viewportWidth)
+  const pixelsPerTick = width > 0
+    ? clampPixelsPerTick(viewport.pixelsPerTick, { ...viewport, viewportWidth: width })
+    : viewport.pixelsPerTick
   return {
     ...viewport,
     viewportWidth: width,
+    pixelsPerTick,
     scrollX: clampScroll(
       viewport.scrollX,
       width,
       viewport.durationTicks,
-      viewport.pixelsPerTick,
+      pixelsPerTick,
     ),
   }
 }

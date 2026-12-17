@@ -41,6 +41,14 @@ export function pitchScale(
   }
 }
 
+export function alignPitchScales(scales: readonly PitchScale[], trackHeight: number): PitchScale[] {
+  const rowHeight = Math.min(...scales.map((scale) => scale.rowHeight))
+  return scales.map((scale) => {
+    const top = (trackHeight - (scale.maxPitch - scale.minPitch + 1) * rowHeight) / 2
+    return { ...scale, rowHeight, top, bottom: trackHeight - top }
+  })
+}
+
 export function noteToRect(
   note: NormalizedNote,
   scale: PitchScale,

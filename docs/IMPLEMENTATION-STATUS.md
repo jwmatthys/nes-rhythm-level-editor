@@ -36,7 +36,7 @@ Known limitation:
   should be confirmed against the NES Rhythm Game implementation before export
   integration.
 
-Deferred:
+Deferred at the end of Phase 2:
 
 - Piano-roll and timeline rendering.
 - Projectile editing and validation.
@@ -49,8 +49,8 @@ The application and game repositories remain independent.
 
 ## Phase 3 — MusicXML Importer
 
-Status: implemented and locally tested; Apple Silicon sidecar execution is
-verified, while native Tauri invocation and Windows, macOS Intel, and Linux
+Status: implemented and locally tested; native Tauri import is manually
+verified on macOS Apple Silicon, while Windows, macOS Intel, and Linux
 packaging remain unverified.
 
 Implemented:
@@ -72,21 +72,22 @@ Verified locally:
 - The packaged macOS Apple Silicon sidecar built and directly imported the
   changing-meter fixture using protocol version 1.
 - The importer response is parsed and validated by the frontend wrapper.
+- Native Tauri file-picker imports of both compressed `.mxl` and uncompressed
+  `.musicxml` compositions succeeded and opened in the editor.
 
 Not yet verified:
 
-- Native Tauri file-picker and sidecar invocation from the running app.
 - Windows, macOS Intel, and Linux sidecars.
 - Cross-platform GitHub Actions packaging jobs.
 
-Deferred:
+Deferred at the end of Phase 3:
 
 - All roadmap phases after Phase 4.
 
 ## Phase 4 — Read-Only Editor Workspace
 
-Status: implemented; automated and browser-preview checks pass. Native
-file-picker interaction remains unverified.
+Status: complete; automated and browser-preview checks pass, and native
+MusicXML import was manually verified on macOS Apple Silicon.
 
 Implemented:
 
@@ -98,6 +99,8 @@ Implemented:
   and solo controls.
 - Timeline zoom, horizontal scrolling, and a clearly labeled browser-only
   normalized-score fixture.
+- Scoped Tauri sidecar execution permission and standard MusicXML 4.0
+  partwise DOCTYPE handling.
 
 Verified locally:
 
@@ -108,15 +111,55 @@ Verified locally:
 - `tauri:dev` compiled and launched on macOS; the packaged importer was run
   directly against a MusicXML fixture.
 - The macOS Apple Silicon Tauri bundle built successfully.
+- Native Tauri file-picker imports of compressed `.mxl` and uncompressed
+  `.musicxml` files succeeded; both compositions opened in the editor.
 
 Not yet verified:
 
-- Native file-picker interaction and importer invocation from the Tauri UI.
-  The local computer-use tool could not bind the running development app
-  because it was not recognized as an installed application.
 - Windows, macOS Intel, and Linux builds; cross-platform CI remains authoritative.
 
-Deferred:
+Deferred at the end of Phase 4:
 
 - Playback, audio preview, note editing, project persistence, and all later
   roadmap features.
+
+## Phase 5 — Projectile Editing
+
+Status: in progress; native clipboard and complete interaction verification
+remain outstanding.
+
+Implemented:
+
+- In-memory projectile placement, color, trajectory, and speed editing;
+  selection, movement, deletion, and immediate scheduling diagnostics.
+- Versioned projectile clipboard data with Tauri clipboard integration and a
+  browser clipboard fallback; bounded transactional undo and redo.
+- Borderless unselected markers, a thin white selected-marker border, a
+  theme-aware trajectory indicator, and centered warning exclamation marks.
+- Undoable deletion by dragging projectiles off the track and dismissible
+  capacity warnings anchored below the first affected projectile.
+- Snapping to 48 ticks, including a projectile arriving exactly at the
+  composition end, as explicitly chosen for this phase.
+- A single click on empty space places a projectile even with an existing
+  selection; Escape clears selection when no gesture or menu is active.
+
+Verified locally:
+
+- TypeScript checking, lint, all 74 Vitest tests, the frontend production
+  build, and the Rust check passed.
+- Browser-preview checks covered placement, editing, movement, and the
+  hover indicator. Clipboard interaction tests use mocked clipboard adapters.
+- `tauri:dev` compiled and launched, and the Tauri app and DMG bundled
+  successfully on macOS Apple Silicon with the clipboard plugin registered.
+
+Not yet verified:
+
+- Native clipboard operation and native keyboard/focus behavior.
+- Complete Phase 5 interaction and cross-platform desktop verification.
+- The trajectory-distance mapping's game parity remains unconfirmed, as noted
+  in Phase 2.
+
+Deferred:
+
+- Playback, audio preview, note editing, project persistence, exports, and
+  later roadmap features.

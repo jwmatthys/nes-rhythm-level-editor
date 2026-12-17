@@ -101,6 +101,22 @@ describe('musical validation', () => {
 })
 
 describe('projectile validation', () => {
+  it('accepts a projectile at the composition end and reports malformed properties', () => {
+    const projectile: ProjectileEvent = { id: 'end', arrivalTick: 768, color: 'red', trajectory: 1, speed: 1 }
+    expect(validateProjectileEvents([projectile], 768, 120).valid).toBe(true)
+    const malformed: ProjectileEvent = JSON.parse(JSON.stringify({ ...projectile, speed: 0 }))
+    expect(validateProjectileEvents([malformed], 768, 120).diagnostics.map((item) => item.code)).toContain('INVALID_PROJECTILE_SPEED')
+  })
+
+  it('reports timestamp overflow after shared pre-roll without iterating through empty frames', () => {
+    const lastTick = Math.floor(Number((0xffff_ffffn * 655171n * 240n) / 24609375n) / 48) * 48
+    const projectiles: ProjectileEvent[] = [
+      { id: 'early', arrivalTick: 0, color: 'red', trajectory: 1, speed: 1 },
+      { id: 'late', arrivalTick: lastTick, color: 'blue', trajectory: 1, speed: 1 },
+    ]
+    const result = validateProjectileEvents(projectiles, lastTick, 240)
+    expect(result.diagnostics.find((item) => item.code === 'TIMESTAMP_OVERFLOW')?.entityIds).toEqual(['late'])
+  })
   it('rejects duplicate and quantized arrivals', () => {
     const projectiles: ProjectileEvent[] = [
       { id: 'a', arrivalTick: 384, color: 'red', trajectory: 1, speed: 1 },

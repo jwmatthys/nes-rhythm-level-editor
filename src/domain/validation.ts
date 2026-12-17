@@ -2,6 +2,7 @@ import {
   calculateMeasureBoundaries,
   isValidTempo,
   isValidTick,
+  MAX_NES_FRAME,
   SUPPORTED_TEMPOS,
   ticksToNtscFrameChecked,
 } from './musicalTiming'
@@ -306,7 +307,7 @@ export function validateProjectileEvents(
       seenTicks.set(projectile.arrivalTick, ids)
     }
     if (isValidTick(projectile.arrivalTick) &&
-      projectile.arrivalTick >= durationTicks) {
+      projectile.arrivalTick > durationTicks) {
       diagnostics.push(diagnostic({
         code: 'PROJECTILE_OUTSIDE_COMPOSITION',
         severity: 'error',
@@ -390,11 +391,28 @@ export function validateProjectileEvents(
   }
 
   if (isValidTempo(bpm)) {
-    const preRoll = requiredPreRoll(projectiles, bpm)
-    const occupancy = analyzeOccupancy(projectiles, bpm, preRoll)
+    const schedulable = projectiles.filter((projectile) =>
+      isValidTick(projectile.arrivalTick) &&
+      Number.isInteger(projectile.trajectory) && projectile.trajectory >= 1 && projectile.trajectory <= 8 &&
+      Number.isInteger(projectile.speed) && projectile.speed >= 1 && projectile.speed <= 4 &&
+      !ticksToNtscFrameChecked(projectile.arrivalTick, bpm).overflow,
+    )
+    const preRoll = requiredPreRoll(schedulable, bpm)
+    for (const projectile of schedulable) {
+      const schedule = calculateProjectileSchedule(projectile, bpm, preRoll)
+      if (preRoll + schedule.relativeArrivalFrame > MAX_NES_FRAME || schedule.absoluteSpawnFrame > MAX_NES_FRAME) {
+        diagnostics.push(diagnostic({
+          code: 'TIMESTAMP_OVERFLOW',
+          severity: 'error',
+          message: 'Projectile timestamp including pre-roll exceeds the 32-bit NES frame range.',
+          entityIds: [projectile.id],
+        }))
+      }
+    }
+    const occupancy = analyzeOccupancy(schedulable, bpm, preRoll)
     if (occupancy.spawnFrameConflicts.length > 0) {
       for (const frame of occupancy.spawnFrameConflicts) {
-        const ids = projectiles
+        const ids = schedulable
           .filter((projectile) => {
             const schedule = calculateProjectileSchedule(
               projectile,
@@ -414,11 +432,11 @@ export function validateProjectileEvents(
       }
     }
     if (occupancy.exceedsEight) {
-      const affected = projectiles
+      const affected = schedulable
         .filter((projectile) => {
           const schedule = calculateProjectileSchedule(projectile, bpm, preRoll)
           return schedule.activeStartFrame <= occupancy.peakFrame! &&
-            schedule.activeEndFrame >= occupancy.peakFrame!
+            schedule.activeEndFrame > occupancy.peakFrame!
         })
         .map((projectile) => projectile.id)
       diagnostics.push(diagnostic({

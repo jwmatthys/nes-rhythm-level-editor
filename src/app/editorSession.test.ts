@@ -69,9 +69,39 @@ describe('editor session', () => {
     expect(soloed.previewTracks.noise.solo).toBe(true)
   })
 
+  it('switches between mute and solo on the same track without changing other tracks', () => {
+    const initial = createInitialEditorSession(score)
+    const otherSolo = editorSessionReducer(initial, { type: 'toggle-solo', channel: 'noise' })
+    const muted = editorSessionReducer(otherSolo, { type: 'toggle-mute', channel: 'pulse1' })
+    const soloed = editorSessionReducer(muted, { type: 'toggle-solo', channel: 'pulse1' })
+    expect(soloed.previewTracks.pulse1).toMatchObject({ muted: false, solo: true })
+    expect(soloed.previewTracks.noise.solo).toBe(true)
+    const mutedAgain = editorSessionReducer(soloed, { type: 'toggle-mute', channel: 'pulse1' })
+    expect(mutedAgain.previewTracks.pulse1).toMatchObject({ muted: true, solo: false })
+    const unmuted = editorSessionReducer(mutedAgain, { type: 'toggle-mute', channel: 'pulse1' })
+    expect(unmuted.previewTracks.pulse1).toMatchObject({ muted: false, solo: false })
+    const soloOn = editorSessionReducer(unmuted, { type: 'toggle-solo', channel: 'pulse1' })
+    const soloOff = editorSessionReducer(soloOn, { type: 'toggle-solo', channel: 'pulse1' })
+    expect(soloOff.previewTracks.pulse1).toMatchObject({ muted: false, solo: false })
+  })
+
   it('checks noise pitch compatibility', () => {
     expect(isPartCompatibleWithChannel(score.parts[0], 'noise')).toBe(true)
     expect(isPartCompatibleWithChannel(score.parts[1], 'noise')).toBe(false)
     expect(isPartCompatibleWithChannel(score.parts[1], 'pulse1')).toBe(true)
+  })
+
+  it('undoes and redoes a complete projectile replacement and clears the redo branch', () => {
+    const initial = createInitialEditorSession(score)
+    const one = [{ id: 'one', arrivalTick: 0, color: 'red' as const, trajectory: 1 as const, speed: 1 as const }]
+    const two = [{ id: 'two', arrivalTick: 0, color: 'blue' as const, trajectory: 2 as const, speed: 2 as const }]
+    const first = editorSessionReducer(initial, { type: 'set-projectiles', projectiles: one })
+    const second = editorSessionReducer(first, { type: 'set-projectiles', projectiles: two })
+    const undone = editorSessionReducer(second, { type: 'undo' })
+    expect(undone.projectiles).toEqual(one)
+    expect(editorSessionReducer(undone, { type: 'redo' }).projectiles).toEqual(two)
+    const changed = editorSessionReducer(undone, { type: 'set-tempo', tempo: 180 })
+    expect(editorSessionReducer(changed, { type: 'redo' }).tempo).toBe(180)
+    expect(editorSessionReducer(changed, { type: 'undo' }).tempo).toBe(120)
   })
 })

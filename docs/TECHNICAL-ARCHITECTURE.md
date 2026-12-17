@@ -572,7 +572,8 @@ All five tracks use this viewport.
 
 ### 8.4 Vertical layout
 
-Each musical track maintains an independent pitch-to-Y mapping.
+Each musical track maintains an independent pitch origin. All music tracks
+share pitch-row spacing, fitted to the widest assigned range.
 
 Track heights are fixed initially.
 
@@ -594,7 +595,11 @@ Do not assume constant measure length.
 
 Maintain continuous horizontal zoom.
 
-Wheel zoom preserves the musical tick beneath the pointer.
+Clamp the minimum scale to the viewport width divided by composition
+duration, including after viewport resizing.
+
+Wheel zoom preserves the musical tick beneath the pointer where scroll
+bounds permit.
 
 Button zoom uses the playhead or viewport center.
 

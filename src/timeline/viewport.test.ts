@@ -44,6 +44,32 @@ describe('shared timeline viewport', () => {
       .toBeCloseTo(xToTick(300, viewport.scrollX, viewport.pixelsPerTick))
   })
 
+  it('limits zoom-out to the full composition, including long and short songs', () => {
+    const long = { scrollX: 100, pixelsPerTick: 1, viewportWidth: 800, durationTicks: 100000 }
+    const fit = zoomAroundAnchor(long, 0.0001, 400)
+    expect(fit.pixelsPerTick).toBeCloseTo(800 / 100000)
+    expect(fit.scrollX).toBe(0)
+    expect(visibleTickRange(fit)).toEqual({ start: 0, end: 100000 })
+    expect(zoomAroundAnchor(fit, fit.pixelsPerTick / 2, 400)).toEqual(fit)
+    expect(resizeViewport(resizeViewport(fit, 0), 800).pixelsPerTick).toBe(fit.pixelsPerTick)
+
+    const short = { scrollX: 0, pixelsPerTick: 20, viewportWidth: 800, durationTicks: 40 }
+    const shortFit = zoomAroundAnchor(short, 0.01, 400)
+    expect(shortFit.pixelsPerTick).toBe(20)
+    expect(zoomAroundAnchor(shortFit, 24, 400).pixelsPerTick).toBe(24)
+
+    const empty = { scrollX: 0, pixelsPerTick: 1, viewportWidth: 800, durationTicks: 0 }
+    expect(Number.isFinite(zoomAroundAnchor(empty, 0, 400).pixelsPerTick)).toBe(true)
+  })
+
+  it('raises the minimum zoom when the viewport widens', () => {
+    const viewport = { scrollX: 100, pixelsPerTick: 1, viewportWidth: 400, durationTicks: 1000 }
+    const resized = resizeViewport(viewport, 1500)
+    expect(resized.pixelsPerTick).toBe(1.5)
+    expect(resized.scrollX).toBe(0)
+    expect(visibleTickRange(resized)).toEqual({ start: 0, end: 1000 })
+  })
+
   it('preserves scroll where possible and clamps on resize', () => {
     const viewport = {
       scrollX: 500,

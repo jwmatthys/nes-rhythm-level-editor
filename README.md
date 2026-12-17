@@ -3,9 +3,9 @@
 A cross-platform desktop editor for NES music and NES Rhythm Game levels,
 built with Tauri 2, React, TypeScript, Vite, and Rust.
 
-The application imports MusicXML into a read-only, five-track workspace.
-Note editing, projectile editing, playback, project persistence, export,
-and NES preview are deferred implementation phases.
+The application imports MusicXML into a five-track workspace with read-only
+notes and in-progress projectile editing. Playback, note editing, project
+persistence, export, and NES preview are deferred.
 
 ## Prerequisites
 

@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useReducer, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react'
+import { ProjectileLane } from './ProjectileLane'
 import { tickToMeasureBeat } from '../domain/musicalTiming'
 import type {
   ChannelId,
@@ -17,9 +18,11 @@ import {
   type GridLine,
 } from '../timeline/grid'
 import {
+  alignPitchScales,
   noteToRect,
   pitchScale,
   visibleNotes,
+  type PitchScale,
 } from '../timeline/pianoRoll'
 import {
   resizeViewport,
@@ -143,7 +146,7 @@ function TrackLane({
   viewport,
   lines,
   playheadTick,
-  pitchDomain,
+  scale,
   onSetPlayhead,
 }: {
   channel?: ChannelId
@@ -153,12 +156,12 @@ function TrackLane({
   viewport: TimelineViewport
   lines: readonly GridLine[]
   playheadTick: number
-  pitchDomain?: readonly [number, number]
+  scale?: PitchScale
   onSetPlayhead?: (tick: number) => void
 }) {
   const height = channel ? MUSIC_TRACK_HEIGHT : PROJECTILE_HEIGHT
   const visible = visibleNotes(part, visibleTickRange(viewport))
-  const scale = pitchScale(part?.notes ?? [], height, pitchDomain)
+  const trackScale = scale ?? pitchScale([], height)
 
   return (
     <svg
@@ -181,10 +184,10 @@ function TrackLane({
       {channel && part && (
         <>
           {Array.from(
-            { length: scale.maxPitch - scale.minPitch + 1 },
+            { length: trackScale.maxPitch - trackScale.minPitch + 1 },
             (_, index) => {
-              const pitch = scale.minPitch + index
-              const y = height - scale.top - (index + 1) * scale.rowHeight
+              const pitch = trackScale.minPitch + index
+              const y = height - trackScale.top - (index + 1) * trackScale.rowHeight
               return (
                 <g key={pitch}>
                   {pitch % 12 === 0 && (
@@ -192,12 +195,12 @@ function TrackLane({
                       x="0"
                       y={y}
                       width="100%"
-                      height={scale.rowHeight}
+                      height={trackScale.rowHeight}
                       className="octave-band"
                     />
                   )}
-                  {scale.rowHeight >= 7 && pitch % 12 === 0 && (
-                    <text x="5" y={y + Math.min(scale.rowHeight - 1, 10)} className="pitch-label">
+                  {trackScale.rowHeight >= 7 && pitch % 12 === 0 && (
+                    <text x="5" y={y + Math.min(trackScale.rowHeight - 1, 10)} className="pitch-label">
                       {midiName(pitch)}
                     </text>
                   )}
@@ -220,7 +223,7 @@ function TrackLane({
       {channel && visible.map((note) => {
         const rect = noteToRect(
           note,
-          scale,
+          trackScale,
           height,
           viewport.scrollX,
           viewport.pixelsPerTick,
@@ -246,7 +249,7 @@ function TrackLane({
               rx="3"
               fill={rect.color}
             />
-            {rect.width > 40 && scale.rowHeight > 10 && (
+            {rect.width > 40 && trackScale.rowHeight > 10 && (
               <text x={rect.x + 6} y={rect.y + Math.min(rect.height - 2, 13)} className="note-label">
                 {midiName(note.midiPitch)}
               </text>
@@ -280,13 +283,12 @@ function TrackControls({
   dispatch: React.Dispatch<Parameters<typeof editorSessionReducer>[1]>
   parts: readonly ImportedPart[]
 }) {
-  const height = channel ? MUSIC_TRACK_HEIGHT : PROJECTILE_HEIGHT
   if (!channel) {
     return (
-      <div className="track-control projectile-control" style={{ height }}>
+      <div className="track-control projectile-control" style={{ height: PROJECTILE_HEIGHT }}>
         <span className="track-swatch neutral-swatch" />
         <strong>{label}</strong>
-        <span className="empty-lane-hint">No events</span>
+        <span className="empty-lane-hint">{session.projectiles.length} events</span>
       </div>
     )
   }
@@ -305,7 +307,6 @@ function TrackControls({
   return (
     <section
       className="track-control"
-      style={{ height }}
       aria-label={`${label} controls`}
       data-testid={`controls-${channel}`}
     >
@@ -313,6 +314,28 @@ function TrackControls({
         <span className="track-swatch" style={{ backgroundColor: color }} />
         <strong>{label}</strong>
         {currentPart && <small title={`Part ID: ${currentPart.id}`}>{partName(currentPart)}</small>}
+        <div className="preview-toggles" aria-label={`${label} preview controls`}>
+          <button
+            type="button"
+            className={session.previewTracks[channel].muted ? 'toggle active' : 'toggle'}
+            aria-pressed={session.previewTracks[channel].muted}
+            aria-label={`Mute ${label}`}
+            title="Preview mute (audio preview is not implemented)"
+            onClick={() => dispatch({ type: 'toggle-mute', channel })}
+          >
+            M
+          </button>
+          <button
+            type="button"
+            className={session.previewTracks[channel].solo ? 'toggle solo-toggle active' : 'toggle solo-toggle'}
+            aria-pressed={session.previewTracks[channel].solo}
+            aria-label={`Solo ${label}`}
+            title="Preview solo (audio preview is not implemented)"
+            onClick={() => dispatch({ type: 'toggle-solo', channel })}
+          >
+            S
+          </button>
+        </div>
       </header>
       <label className="control-field">
         <span>MusicXML part</span>
@@ -412,34 +435,12 @@ function TrackControls({
                 envelope: event.target.value as 'constant' | 'hardwareDecay',
               })}
             >
-              <option value="constant">Constant</option>
-              <option value="hardwareDecay">Hardware Decay</option>
+              <option value="constant">Sustain</option>
+              <option value="hardwareDecay">Decay</option>
             </select>
           </label>
         </div>
       ) : null}
-      <div className="preview-toggles" aria-label={`${label} preview controls`}>
-        <button
-          type="button"
-          className={session.previewTracks[channel].muted ? 'toggle active' : 'toggle'}
-          aria-pressed={session.previewTracks[channel].muted}
-          aria-label={`Mute ${label}`}
-          title="Preview mute (audio preview is not implemented)"
-          onClick={() => dispatch({ type: 'toggle-mute', channel })}
-        >
-          Mute
-        </button>
-        <button
-          type="button"
-          className={session.previewTracks[channel].solo ? 'toggle active' : 'toggle'}
-          aria-pressed={session.previewTracks[channel].solo}
-          aria-label={`Solo ${label}`}
-          title="Preview solo (audio preview is not implemented)"
-          onClick={() => dispatch({ type: 'toggle-solo', channel })}
-        >
-          Solo
-        </button>
-      </div>
     </section>
   )
 }
@@ -461,6 +462,7 @@ export function EditorWorkspace({
     durationTicks: score.timing.durationTicks,
   })
   const timelineRef = useRef<HTMLDivElement>(null)
+  const scrollbarRef = useRef<HTMLDivElement>(null)
   const initialFitDone = useRef(false)
   const measureBoundaries = useMemo(
     () => buildTimelineGrid({
@@ -494,22 +496,37 @@ export function EditorWorkspace({
     if (viewport.viewportWidth <= 0 || initialFitDone.current) return
     initialFitDone.current = true
     const scale = Math.max(10 / 48, viewport.viewportWidth / defaultVisibleTicks)
-    setViewport((current) => ({
-      ...current,
-      pixelsPerTick: scale,
-      scrollX: 0,
-    }))
+    setViewport((current) => zoomAroundAnchor({ ...current, scrollX: 0 }, scale, 0))
   }, [defaultVisibleTicks, viewport.viewportWidth])
 
   const gridLines = useMemo(
     () => buildTimelineGrid(viewport, score.timing.timeSignatures),
     [viewport, score.timing.timeSignatures],
   )
+  const trackScales = useMemo(() => alignPitchScales(
+    TRACKS.map((track) => pitchScale(
+      partForChannel(score.parts, track.id, session.channels)?.notes ?? [],
+      MUSIC_TRACK_HEIGHT,
+      track.pitchDomain,
+    )),
+    MUSIC_TRACK_HEIGHT,
+  ), [score.parts, session.channels])
   const position = formatPosition(session.playheadTick, score.timing.timeSignatures)
   const maxScroll = Math.max(
     0,
     score.timing.durationTicks * viewport.pixelsPerTick - viewport.viewportWidth,
   )
+  const scrollbarContentWidth = viewport.viewportWidth > 0
+    ? Math.max(100, score.timing.durationTicks * viewport.pixelsPerTick / viewport.viewportWidth * 100)
+    : 100
+
+  useLayoutEffect(() => {
+    const scrollbar = scrollbarRef.current
+    if (!scrollbar) return
+    const scrollableWidth = scrollbar.scrollWidth - scrollbar.clientWidth
+    const position = maxScroll > 0 ? viewport.scrollX / maxScroll * scrollableWidth : 0
+    if (Math.abs(scrollbar.scrollLeft - position) > 0.5) scrollbar.scrollLeft = position
+  }, [maxScroll, viewport.scrollX, scrollbarContentWidth])
 
   function setPlayhead(tick: number) {
     dispatch({ type: 'set-playhead', tick })
@@ -544,7 +561,14 @@ export function EditorWorkspace({
   }
 
   return (
-    <main className="editor-shell">
+    <main className="editor-shell" onKeyDown={(event) => {
+      const target = event.target
+      if (target instanceof HTMLElement && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))) return
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'z') {
+        event.preventDefault()
+        dispatch({ type: event.shiftKey ? 'redo' : 'undo' })
+      }
+    }}>
       <header className="editor-toolbar">
         <div className="toolbar-brand">
           <button type="button" className="back-button" onClick={onLoadAnother}>
@@ -576,11 +600,11 @@ export function EditorWorkspace({
           </select>
         </label>
         <div className="toolbar-playback" aria-label="Playback controls">
-          <button type="button" disabled title="Audio playback is planned for a later phase">
-            Play
+          <button type="button" className="playback-play" aria-label="Play" disabled title="Audio playback is planned for a later phase">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M 5 3 L 20 12 L 5 21 Z" /></svg>
           </button>
-          <button type="button" disabled title="Audio playback is planned for a later phase">
-            Stop
+          <button type="button" className="playback-stop" aria-label="Stop" disabled title="Audio playback is planned for a later phase">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="5" width="14" height="14" /></svg>
           </button>
         </div>
         {onLoadAnother && (
@@ -612,6 +636,7 @@ export function EditorWorkspace({
         <section className="timeline-column" aria-label="Shared musical timeline">
           <div
             ref={timelineRef}
+            id="timeline-viewport"
             className="timeline-viewport"
             data-testid="timeline-viewport"
             onWheel={handleWheel}
@@ -623,13 +648,13 @@ export function EditorWorkspace({
               playheadTick={session.playheadTick}
               position={position}
             />
-            <TrackLane
-              label="Projectiles"
+            <ProjectileLane
+              session={session}
+              dispatch={dispatch}
               viewport={viewport}
               lines={gridLines}
-              playheadTick={session.playheadTick}
             />
-            {TRACKS.map((track) => (
+            {TRACKS.map((track, index) => (
               <TrackLane
                 key={track.id}
                 channel={track.id}
@@ -639,24 +664,49 @@ export function EditorWorkspace({
                 viewport={viewport}
                 lines={gridLines}
                 playheadTick={session.playheadTick}
-                pitchDomain={track.pitchDomain}
+                scale={trackScales[index]}
               />
             ))}
           </div>
           <div className="timeline-footer">
-            <label className="sr-only" htmlFor="timeline-scroll">Horizontal timeline scroll</label>
-            <input
-              id="timeline-scroll"
+            <div
+              ref={scrollbarRef}
               data-testid="timeline-scroll"
-              className="timeline-scroll"
-              type="range"
-              min="0"
-              max={maxScroll}
-              step="1"
-              value={Math.min(maxScroll, viewport.scrollX)}
-              onChange={(event) => setViewport((current) =>
-                setScrollX(current, Number(event.target.value)))}
-            />
+              className={`timeline-scroll${maxScroll === 0 ? ' timeline-scroll-fit' : ''}`}
+              role="scrollbar"
+              aria-label="Horizontal timeline scroll"
+              aria-controls="timeline-viewport"
+              aria-orientation="horizontal"
+              aria-valuemin={0}
+              aria-valuemax={maxScroll}
+              aria-valuenow={viewport.scrollX}
+              tabIndex={0}
+              onScroll={(event) => {
+                const scrollbar = event.currentTarget
+                const scrollableWidth = scrollbar.scrollWidth - scrollbar.clientWidth
+                if (scrollableWidth <= 0) return
+                const fraction = scrollbar.scrollLeft / scrollableWidth
+                setViewport((current) => setScrollX(current, fraction * Math.max(
+                  0, current.durationTicks * current.pixelsPerTick - current.viewportWidth,
+                )))
+              }}
+              onKeyDown={(event) => {
+                let position: number
+                switch (event.key) {
+                  case 'ArrowLeft': position = viewport.scrollX - 40; break
+                  case 'ArrowRight': position = viewport.scrollX + 40; break
+                  case 'PageUp': position = viewport.scrollX - viewport.viewportWidth; break
+                  case 'PageDown': position = viewport.scrollX + viewport.viewportWidth; break
+                  case 'Home': position = 0; break
+                  case 'End': position = maxScroll; break
+                  default: return
+                }
+                event.preventDefault()
+                setViewport((current) => setScrollX(current, position))
+              }}
+            >
+              <div aria-hidden="true" style={{ width: `${scrollbarContentWidth}%`, height: 1 }} />
+            </div>
             <div className="zoom-controls" aria-label="Timeline zoom">
               <button
                 type="button"

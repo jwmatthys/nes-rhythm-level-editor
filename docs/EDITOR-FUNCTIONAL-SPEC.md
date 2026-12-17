@@ -308,6 +308,9 @@ Supported interactions:
 
 All five tracks scroll together.
 
+The scrollbar thumb is proportional to the visible portion of the composition.
+The neutral-colored thumb and track have rounded ends.
+
 ### 5.6 Horizontal zoom
 
 Supported interactions:
@@ -323,7 +326,11 @@ Wheel zoom is centered on the mouse pointer.
 Button zoom centers on the playhead when visible, otherwise on the
 viewport center.
 
-Zooming must preserve the musical position beneath its anchor.
+The minimum zoom fits the entire composition to the viewport. Resizing the
+viewport must not leave the timeline zoomed out beyond that limit.
+
+Zooming preserves the musical position beneath its anchor where scrolling
+bounds permit.
 
 Zoom does not change musical timing or projectile snapping.
 
@@ -355,8 +362,9 @@ Tracks have fixed, compact heights.
 
 The projectile track is shorter than the musical tracks.
 
-Musical tracks should provide enough vertical resolution to distinguish
-notes without occupying excessive screen space.
+The four musical tracks share the same height and note-rectangle height.
+They should provide enough vertical resolution to distinguish notes without
+occupying excessive screen space.
 
 Exact pixel heights are implementation-level design values.
 
@@ -386,7 +394,8 @@ remain visually prominent.
 
 ### 6.4 Vertical pitch layout
 
-Each musical track has an independent pitch scale.
+Each musical track has an independent pitch origin. Pitch spacing is shared
+across the music tracks and fits the widest assigned pitch range.
 
 The visible range should automatically accommodate the assigned notes.
 
@@ -555,12 +564,12 @@ Default:
 
 Envelope choices:
 
-- Constant
-- Hardware Decay
+- Sustain (`constant`)
+- Decay (`hardwareDecay`)
 
 Default:
 
-Hardware Decay
+Decay
 
 Noise mode remains the NES long-noise mode.
 
@@ -579,7 +588,7 @@ eventual NES export.
 
 ### 8.1 Mute
 
-Each music track has an M button.
+Each music track has an M button at the upper-right of its controls.
 
 Mute affects editor audio preview only.
 
@@ -591,7 +600,10 @@ Muted tracks:
 
 ### 8.2 Solo
 
-Each music track has an S button.
+Each music track has an S button next to M.
+
+Enabling Solo unmutes that track; enabling Mute clears its Solo state.
+The active Solo button is red.
 
 When one or more tracks are soloed:
 
@@ -691,9 +703,14 @@ Marker fill:
 - Red for red projectiles.
 - Blue for blue projectiles.
 
+Unselected markers have no border. Selected or keyboard-focused markers have a
+1-pixel white border.
+
 The marker contains its speed number:
 
 1, 2, 3, or 4.
+
+All markers have the same compact size, only slightly larger than the digit.
 
 Trajectory numbers are not displayed inside markers.
 
@@ -705,7 +722,9 @@ its approach trajectory.
 The arrow:
 
 - Points toward the center along the projectile's approach direction.
-- Matches the projectile's color.
+- Is black in light mode and white in dark mode.
+- Is centered directly above the marker.
+- Appears above the exclamation mark when the marker has a warning.
 - Is not animated.
 - Disappears when the pointer leaves the marker.
 
@@ -713,7 +732,8 @@ No spacecraft diagram or separate preview panel is required.
 
 ### 9.7 Creating projectiles
 
-Left-clicking an empty valid position creates a projectile.
+Left-clicking an empty valid position creates and selects a projectile,
+even when other projectiles are selected.
 
 Defaults:
 
@@ -736,26 +756,31 @@ Color changes are immediately visible and undoable.
 
 ### 9.9 Context menu
 
-Right-clicking a projectile opens a context menu containing:
+Right-clicking a projectile, or Command-clicking it on macOS, opens a context
+menu containing:
 
 1. Eight-direction radial trajectory selector.
 2. Speed choices 1–4.
-3. Delete command.
 
 The selected trajectory and speed are highlighted.
 
 Changes take effect immediately.
 
+Clicking outside the selector closes it without activating the underlying
+control or placing a projectile. Clicks within the selector keep it open.
+
 ### 9.10 Trajectory selector
 
-The trajectory selector displays eight selectable positions arranged
-around a circle.
+The trajectory selector is an eight-segment wheel with arrows pointing
+toward its center. Hovering highlights a segment; clicking or keyboard
+activation selects it.
 
 Trajectory 1 begins 22.5 degrees right of vertical.
 
 Each successive trajectory advances 45 degrees.
 
 The selector must use the same numbering as LEVEL-FORMAT.md.
+The speed choices have a visible label.
 
 ---
 
@@ -781,13 +806,17 @@ It must not select musical notes.
 
 ### 10.3 Clearing selection
 
-Clicking empty space without dragging clears the current selection.
+Press Escape in the projectile lane when no drag or settings menu is active.
 
 ### 10.4 Deleting
 
 Delete or Backspace removes selected projectiles.
 
 Deleting multiple projectiles is one undoable operation.
+
+Dragging a projectile vertically off the track and releasing deletes it.
+If it is selected, the entire selection is deleted as one undoable operation.
+Cancelling the drag or releasing back inside the track does not delete it.
 
 ---
 
@@ -1036,15 +1065,18 @@ Warnings appear immediately.
 
 Use:
 
-- Warning outlines on affected markers.
+- Exclamation marks centered above affected markers.
 - Subtle highlighting of affected timeline intervals.
-- Concise warning text near the projectile lane.
+- Concise capacity warning text below the projectile lane, aligned with the
+  first affected projectile where space allows.
 
 Selecting a warning identifies the affected projectiles.
+Closing the capacity warning hides the box until the capacity problem resolves
+and recurs; the exclamation marks and interval highlighting remain visible.
 
 Example:
 
-"9 projectiles active simultaneously. Maximum: 8."
+"Too many simultaneous projectiles."
 
 ### 15.4 Export blocking
 
@@ -1082,6 +1114,8 @@ Controls:
 - Tempo dropdown.
 - Master volume slider.
 - Playable NES Preview button.
+
+Play uses a green triangle icon and Stop uses a red square icon.
 
 ### 16.2 Tempo
 
@@ -1645,6 +1679,7 @@ Closing one project window must not close unrelated projects.
 | Shift+Left | Navigate selected projectiles to previous applicable downbeat |
 | Shift+Right | Navigate selected projectiles to next downbeat |
 | Delete/Backspace | Delete selected projectiles |
+| Escape | Cancel an active projectile drag or menu; otherwise clear projectile selection |
 | Cmd/Ctrl+A | Select all projectiles when projectile lane is active |
 | Cmd/Ctrl+C | Copy selected projectiles |
 | Cmd/Ctrl+V | Paste projectiles |

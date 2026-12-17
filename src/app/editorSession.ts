@@ -5,8 +5,16 @@ import type {
   ImportedPart,
   NESChannelConfiguration,
   NormalizedScore,
+  ProjectileEvent,
+  ProjectileTrajectory,
   TrackPreviewState,
 } from '../domain/types'
+
+interface ProjectSnapshot {
+  tempo: number
+  channels: NESChannelConfiguration
+  projectiles: readonly ProjectileEvent[]
+}
 
 export interface EditorSession {
   score: NormalizedScore
@@ -14,6 +22,11 @@ export interface EditorSession {
   channels: NESChannelConfiguration
   previewTracks: Readonly<Record<ChannelId, TrackPreviewState>>
   playheadTick: number
+  projectiles: readonly ProjectileEvent[]
+  selectedProjectileIds: readonly string[]
+  lastTrajectory: ProjectileTrajectory
+  undoStack: readonly ProjectSnapshot[]
+  redoStack: readonly ProjectSnapshot[]
 }
 
 export type EditorSessionAction =
@@ -27,6 +40,10 @@ export type EditorSessionAction =
   | { type: 'toggle-solo'; channel: ChannelId }
   | { type: 'set-tempo'; tempo: number }
   | { type: 'set-playhead'; tick: number }
+  | { type: 'set-projectiles'; projectiles: readonly ProjectileEvent[]; selection?: readonly string[]; trajectory?: ProjectileTrajectory }
+  | { type: 'select-projectiles'; ids: readonly string[] }
+  | { type: 'undo' }
+  | { type: 'redo' }
 
 const CHANNELS: readonly ChannelId[] = ['pulse1', 'pulse2', 'triangle', 'noise']
 
@@ -58,6 +75,11 @@ export function createInitialEditorSession(score: NormalizedScore): EditorSessio
     },
     previewTracks: defaultPreviewTracks(),
     playheadTick: 0,
+    projectiles: [],
+    selectedProjectileIds: [],
+    lastTrajectory: 1,
+    undoStack: [],
+    redoStack: [],
   }
 }
 
@@ -75,7 +97,7 @@ function setChannelAssignment(
   }
 }
 
-export function editorSessionReducer(
+function reduceSession(
   state: EditorSession,
   action: EditorSessionAction,
 ): EditorSession {
@@ -136,6 +158,7 @@ export function editorSessionReducer(
           [action.channel]: {
             ...state.previewTracks[action.channel],
             muted: !state.previewTracks[action.channel].muted,
+            solo: false,
           },
         },
       }
@@ -147,6 +170,7 @@ export function editorSessionReducer(
           [action.channel]: {
             ...state.previewTracks[action.channel],
             solo: !state.previewTracks[action.channel].solo,
+            muted: false,
           },
         },
       }
@@ -160,7 +184,46 @@ export function editorSessionReducer(
           Math.min(state.score.timing.durationTicks, Math.round(action.tick)),
         ),
       }
+    case 'set-projectiles':
+      return {
+        ...state,
+        projectiles: action.projectiles,
+        selectedProjectileIds: action.selection ?? state.selectedProjectileIds.filter(
+          (id) => action.projectiles.some((event) => event.id === id),
+        ),
+        lastTrajectory: action.trajectory ?? state.lastTrajectory,
+      }
+    case 'select-projectiles':
+      return { ...state, selectedProjectileIds: action.ids.filter((id) => state.projectiles.some((event) => event.id === id)) }
+    case 'undo':
+    case 'redo':
+      return state
   }
+}
+
+function snapshot(state: EditorSession): ProjectSnapshot {
+  return { tempo: state.tempo, channels: state.channels, projectiles: state.projectiles }
+}
+
+export function editorSessionReducer(state: EditorSession, action: EditorSessionAction): EditorSession {
+  if (action.type === 'undo' || action.type === 'redo') {
+    const stack = action.type === 'undo' ? state.undoStack : state.redoStack
+    const previous = stack[stack.length - 1]
+    if (!previous) return state
+    const remaining = stack.slice(0, -1)
+    return {
+      ...state,
+      ...previous,
+      selectedProjectileIds: state.selectedProjectileIds.filter((id) => previous.projectiles.some((event) => event.id === id)),
+      undoStack: action.type === 'undo' ? remaining : [...state.undoStack, snapshot(state)].slice(-100),
+      redoStack: action.type === 'redo' ? remaining : [...state.redoStack, snapshot(state)].slice(-100),
+    }
+  }
+  const next = reduceSession(state, action)
+  if (action.type === 'toggle-mute' || action.type === 'toggle-solo' ||
+    action.type === 'set-playhead' || action.type === 'select-projectiles') return next
+  if (JSON.stringify(snapshot(state)) === JSON.stringify(snapshot(next))) return next
+  return { ...next, undoStack: [...state.undoStack, snapshot(state)].slice(-100), redoStack: [] }
 }
 
 export function partForChannel(

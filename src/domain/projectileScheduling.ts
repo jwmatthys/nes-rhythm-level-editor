@@ -149,10 +149,7 @@ export function analyzeOccupancy(
   let poolCount = 0
   let maximumOccupancy = 0
   let peakFrame: bigint | null = null
-  let firstFrame = 0n
-
   schedules.forEach((schedule, index) => {
-    if (schedule.activeStartFrame < firstFrame) firstFrame = schedule.activeStartFrame
     spawnsByFrame.set(
       schedule.activeStartFrame.toString(),
       [...(spawnsByFrame.get(schedule.activeStartFrame.toString()) ?? []), index],
@@ -163,10 +160,6 @@ export function analyzeOccupancy(
     )
   })
 
-  let maxFrame = -1n
-  for (const schedule of schedules) {
-    if (schedule.activeEndFrame > maxFrame) maxFrame = schedule.activeEndFrame
-  }
   if (schedules.length === 0) {
     return {
       maximumOccupancy: 0,
@@ -176,7 +169,10 @@ export function analyzeOccupancy(
     }
   }
 
-  for (let frame = firstFrame; frame <= maxFrame; frame += 1n) {
+  const frames = [...new Set([...spawnsByFrame.keys(), ...activeEndByFrame.keys()])]
+    .map((frame) => BigInt(frame))
+    .sort((a, b) => a < b ? -1 : a > b ? 1 : 0)
+  for (const frame of frames) {
     const key = frame.toString()
     const removals = activeEndByFrame.get(key) ?? []
     poolCount -= removals.length

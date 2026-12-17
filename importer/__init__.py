@@ -1,1 +1,1 @@
-"""MusicXML importer for Pickle Waterfall's NES Music Editor."""
+"""MusicXML importer for Pickle Waterfall's NES Music Level Editor."""

@@ -1,4 +1,4 @@
-# Pickle Waterfall's NES Music Editor
+# Pickle Waterfall's NES Music Level Editor
 ## Level Format Contract
 
 **Version:** 0.1 Draft
@@ -14,7 +14,7 @@
 
 This specification defines the data exchanged between:
 
-1. Pickle Waterfall's NES Music Editor.
+1. Pickle Waterfall's NES Music Level Editor.
 2. The NES Rhythm Game's offline level compiler.
 3. Future NES games supporting the editor's music format.
 
@@ -1033,7 +1033,7 @@ The following principles govern implementation of this contract.
 ## 17. Status
 
 This document defines the proposed version 1 interchange contract
-for Pickle Waterfall's NES Music Editor.
+for Pickle Waterfall's NES Music Level Editor.
 
 The NES Rhythm Game currently implements:
 

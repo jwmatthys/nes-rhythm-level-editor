@@ -239,10 +239,10 @@ button:disabled {
   font-size: 0.85rem;
 }
 
-.back-button {
-  width: 32px;
-  min-width: 32px;
-  font-size: 1.15rem;
+.project-file-status {
+  color: var(--ink-muted);
+  font-size: 0.68rem;
+  overflow-wrap: anywhere;
 }
 
 .fixture-badge {
@@ -914,17 +914,6 @@ button:disabled {
 
 .import-error-overlay > button {
   margin-top: 0.7rem;
-}
-
-.sr-only {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  padding: 0;
-  overflow: hidden;
-  clip: rect(0, 0, 0, 0);
-  white-space: nowrap;
-  border: 0;
 }
 
 @media (max-width: 900px) {

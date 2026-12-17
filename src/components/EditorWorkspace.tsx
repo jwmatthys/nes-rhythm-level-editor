@@ -1,4 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { isTauri } from '@tauri-apps/api/core'
+import { getCurrentWindow } from '@tauri-apps/api/window'
 import { ProjectileLane } from './ProjectileLane'
 import { tickToMeasureBeat } from '../domain/musicalTiming'
 import type {
@@ -53,8 +55,7 @@ interface EditorWorkspaceProps {
   score: NormalizedScore
   projectSession?: ProjectSession
   browserFixture?: boolean
-  onLoadAnother?: () => void
-  loading?: boolean
+  showProjectStatus?: boolean
 }
 
 function partName(part: ImportedPart): string {
@@ -452,20 +453,23 @@ export function EditorWorkspace({
   score: initialScore,
   projectSession,
   browserFixture = false,
-  onLoadAnother,
-  loading = false,
+  showProjectStatus = false,
 }: EditorWorkspaceProps) {
   const [controller] = useState(() => projectSession ?? new ProjectSession(createInitialEditorSession(initialScore)))
-  const { session, generation } = useSyncExternalStore(controller.subscribe, controller.getSnapshot)
+  const { session, generation, path, saving } = useSyncExternalStore(controller.subscribe, controller.getSnapshot)
+  const dirty = controller.isDirty()
   const score = session.score
   const dispatch = controller.dispatch
   const [viewportWidth, setViewportWidth] = useState(0)
-  const viewport: TimelineViewport = useMemo(() => ({
-    scrollX: session.view.horizontalScroll,
-    pixelsPerTick: session.view.zoom,
-    viewportWidth,
-    durationTicks: score.timing.durationTicks,
-  }), [session.view, viewportWidth, score.timing.durationTicks])
+  const viewport: TimelineViewport = useMemo(() => {
+    const saved = {
+      scrollX: session.view.horizontalScroll,
+      pixelsPerTick: session.view.zoom,
+      viewportWidth,
+      durationTicks: score.timing.durationTicks,
+    }
+    return viewportWidth > 0 ? resizeViewport(saved, viewportWidth) : saved
+  }, [session.view, viewportWidth, score.timing.durationTicks])
   const timelineRef = useRef<HTMLDivElement>(null)
   const scrollbarRef = useRef<HTMLDivElement>(null)
   const initialFitDone = useRef(session.restoredView)
@@ -487,24 +491,33 @@ export function EditorWorkspace({
   ))
 
   useEffect(() => {
+    const title = `${session.metadata.title}${dirty ? ' *' : ''} | NES Music Level Editor`
+    document.title = title
+    if (isTauri()) {
+      void getCurrentWindow().setTitle(title).catch((error: unknown) => {
+        console.error('Could not update the window title:', error)
+      })
+    }
+  }, [session.metadata.title, dirty])
+
+  useEffect(() => {
     const element = timelineRef.current
     if (!element) return
     const observer = new ResizeObserver((entries) => {
       const width = entries[0]?.contentRect.width ?? element.clientWidth
       const current = controller.getSnapshot().session
-      let next = resizeViewport({
-        scrollX: current.view.horizontalScroll,
-        pixelsPerTick: current.view.zoom,
-        viewportWidth: width,
-        durationTicks: current.score.timing.durationTicks,
-      }, width)
       if (width > 0 && !initialFitDone.current) {
         initialFitDone.current = true
         const scale = Math.max(10 / 48, width / defaultVisibleTicks)
-        next = zoomAroundAnchor({ ...next, scrollX: 0 }, scale, 0)
+        const next = zoomAroundAnchor({
+          scrollX: 0,
+          pixelsPerTick: current.view.zoom,
+          viewportWidth: width,
+          durationTicks: current.score.timing.durationTicks,
+        }, scale, 0)
+        dispatch({ type: 'set-view', zoom: next.pixelsPerTick, horizontalScroll: next.scrollX })
       }
       setViewportWidth(width)
-      dispatch({ type: 'set-view', zoom: next.pixelsPerTick, horizontalScroll: next.scrollX })
     })
     observer.observe(element)
     return () => observer.disconnect()
@@ -549,12 +562,12 @@ export function EditorWorkspace({
 
   function updateViewport(update: (current: TimelineViewport) => TimelineViewport) {
     const current = controller.getSnapshot().session
-    const next = update({
+    const next = update(resizeViewport({
       scrollX: current.view.horizontalScroll,
       pixelsPerTick: current.view.zoom,
       viewportWidth,
       durationTicks: current.score.timing.durationTicks,
-    })
+    }, viewportWidth))
     dispatch({ type: 'set-view', zoom: next.pixelsPerTick, horizontalScroll: next.scrollX })
   }
 
@@ -593,12 +606,13 @@ export function EditorWorkspace({
     }}>
       <header className="editor-toolbar">
         <div className="toolbar-brand">
-          <button type="button" className="back-button" onClick={onLoadAnother} disabled={loading}>
-            ←
-            <span className="sr-only">Return to welcome screen</span>
-          </button>
           <div>
-            <strong>NES Music Editor</strong>
+            <strong>{session.metadata.title}{dirty ? ' *' : ''}</strong>
+            {showProjectStatus && (
+              <span className="project-file-status" aria-live="polite">
+                {saving ? 'Saving…' : `${path ? path.split(/[\\/]/).pop() : 'Unsaved project'}${dirty && path ? ' · Modified' : ''}`}
+              </span>
+            )}
             {browserFixture && <span className="fixture-badge">Browser fixture</span>}
           </div>
         </div>
@@ -629,11 +643,6 @@ export function EditorWorkspace({
             <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="5" width="14" height="14" /></svg>
           </button>
         </div>
-        {onLoadAnother && (
-          <button type="button" className="secondary-button" onClick={onLoadAnother} disabled={loading}>
-            New Project
-          </button>
-        )}
       </header>
 
       <section className="workspace-body" aria-label="Music editor workspace">

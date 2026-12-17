@@ -98,6 +98,13 @@ export class ProjectSession {
     }
   }
 
+  static async open(path: string, files?: ProjectFileTransport): Promise<ProjectSession> {
+    const snapshot = await loadProjectFile(path, files)
+    const session = new ProjectSession(createInitialEditorSession(snapshot.project.score, snapshot.source))
+    await session.restore(snapshot, path)
+    return session
+  }
+
   getSnapshot = (): ProjectSessionState => this.state
 
   subscribe = (listener: () => void): (() => void) => {

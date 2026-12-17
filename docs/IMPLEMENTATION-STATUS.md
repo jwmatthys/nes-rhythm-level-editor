@@ -179,7 +179,7 @@ Deferred:
 
 ## Phase 6 — Project Persistence
 
-Status: in progress; project saving and opening are not yet available.
+Status: in progress; manual project saving and opening are implemented.
 
 Implemented so far:
 
@@ -190,32 +190,44 @@ Implemented so far:
   Unix directory synchronization failures are reported separately after replacement.
 - Container tests covering round trips, integrity and malformed archives.
 - Phase 6B session integration connects the active editor state and view to
-  the existing project container and file service without Save/Open commands.
+  the existing project container and file service.
   Restores validate before replacement and reset selection and history.
+- Phase 6C adds Open, Save, Save As, Cmd/Ctrl+S, a native File menu, project
+  status, and unsaved-change protection for project replacement and window
+  close. The macOS application Quit menu uses the same protection.
+  Save As requires a distinct `.pwnme` path. Its path comparison conservatively
+  treats case-only differences as identical on case-sensitive filesystems.
+- Opening and importing validate a candidate before replacing the current
+  session. The Save, Discard Changes, and Cancel prompt preserves the active
+  project if saving fails or is cancelled. Operations are serialized and
+  recheck the active revision after asynchronous work.
 - Import reads the dialog-authorized source once, stages those exact bytes for
   the sidecar, and retains them in the project session. Imported projects use
   `Untitled`, `Unknown`, and `easy` as initial metadata placeholders.
 - Revision and saved-content tracking handles undo/redo, view and preview
   settings, failed saves, and edits made while a save is in flight. Paths are
-  held outside the serialized project. Starting another import prompts before
-  discarding an unsaved session.
+  held outside the serialized project.
 - The initial release has one active project in one editor window;
   multi-window project management and cross-window audio coordination are
   deferred. The separate Phase 9 playable preview window remains planned.
 
 Verified locally:
 
-- TypeScript checking, lint, 134 Vitest tests, and the frontend build passed.
+- TypeScript checking, lint, 153 Vitest tests, and the frontend build passed.
 - Eleven Rust tests and `cargo check` passed on macOS, including native
   filesystem and mocked-Tauri IPC tests for scoped source reads, temporary
   staging, binary transfer, replacement, and failed-write cleanup.
 - The macOS Apple Silicon Tauri application and DMG built successfully; the
   packaged importer also parsed a MusicXML fixture in a direct process test.
-- The new import and confirmation flow has not been exercised interactively
-  in the desktop app. Windows and Linux behavior remains unverified.
+- Interactive macOS checks exercised import, saving and reopening after
+  moving a copied source file, corrupt-file rejection, native menu Open and
+  Save As, Cmd+S, and unsaved-change prompts for window close and Cmd+Q.
+  Complete native acceptance, including all prompt choices and operating
+  system shutdown paths, has not been performed.
+- Windows and Linux behavior remains unverified.
 
-Remaining Phase 6 work includes Save and Open commands and dialogs, external
-change detection, autosave and recovery, metadata editing, and recent projects.
+Remaining Phase 6 work includes external change detection, autosave and
+recovery, metadata editing, and recent projects.
 Browser fixtures have no original source and cannot be saved as projects.
 An interrupted process may leave an import staging file in the temporary
 directory; crash cleanup is not implemented. Concurrent writers and external

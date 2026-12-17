@@ -74,6 +74,20 @@ describe('EditorWorkspace', () => {
     expect(screen.queryByText(/Too many simultaneous projectiles/)).toBeNull()
   })
 
+  it('keeps restored view data clean when the current window needs a different visible scale', async () => {
+    const score = previewScore as NormalizedScore
+    const controller = new ProjectSession(createInitialEditorSession(score, {
+      kind: 'musicxml', bytes: new Uint8Array([1]),
+    }))
+    controller.dispatch({ type: 'set-view', zoom: 0.2, horizontalScroll: 50 })
+    const snapshot = await createProjectSnapshot(controller.getSnapshot().session)
+    await controller.restore(snapshot, '/project.pwnme')
+    render(<EditorWorkspace score={score} projectSession={controller} />)
+    expect(controller.getSnapshot().session.view).toEqual({ zoom: 0.2, horizontalScroll: 50 })
+    expect(controller.isDirty()).toBe(false)
+    expect(screen.getByRole('scrollbar', { name: 'Horizontal timeline scroll' }).getAttribute('aria-valuemax')).toBe('0')
+  })
+
   it('renders five tracks in the specified order', () => {
     render(
       <EditorWorkspace

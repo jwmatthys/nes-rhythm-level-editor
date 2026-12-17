@@ -81,7 +81,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           tagName: ${{ github.ref_name }}
-          releaseName: "Pickle Waterfall's NES Music Editor ${{ github.ref_name }}"
+          releaseName: "Pickle Waterfall's NES Music Level Editor ${{ github.ref_name }}"
           releaseDraft: true
           prerelease: ${{ steps.release.outputs.prerelease }}
           includeUpdaterJson: false

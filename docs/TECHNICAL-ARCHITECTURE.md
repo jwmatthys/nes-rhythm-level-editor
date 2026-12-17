@@ -1,9 +1,9 @@
-# Pickle Waterfall's NES Music Editor
+# Pickle Waterfall's NES Music Level Editor
 ## Technical Architecture Specification
 
 **Version:** 0.1 Draft
 **Status:** Proposed architecture
-**Application:** Pickle Waterfall's NES Music Editor
+**Application:** Pickle Waterfall's NES Music Level Editor
 **Initial target:** NES Rhythm Game
 **Platforms:** Windows, macOS, Linux
 
@@ -12,7 +12,7 @@
 ## 1. Purpose
 
 This document defines the technical architecture of Pickle Waterfall's
-NES Music Editor.
+NES Music Level Editor.
 
 It complements:
 
@@ -198,7 +198,7 @@ The editable project uses a separate self-contained container format.
 
 Suggested initial structure:
 
-    pickle-waterfall-nes-music-editor/
+    pickle-waterfall-nes-music-level-editor/
       .github/
         workflows/
           ci.yml
@@ -981,10 +981,11 @@ The typed project-file service serializes and validates a complete container
 before invoking the native write command, and validates bytes returned by the
 native read command before exposing a project. The native commands transport
 opaque bytes; callers must use the typed service rather than invoking them
-directly. The project session connects that service to the editor without
-exposing Save/Open commands yet. Original input is read once through a scoped
-native command, staged in a temporary file for the importer, and retained as
-bytes in the session; the importer and container therefore use the same
+directly. The native File menu provides New Project, Open, Save, Save As, and
+return to the welcome screen; the editor toolbar does not duplicate those
+navigation commands. Original input is read once through a scoped native
+command, staged in a temporary file for the importer, and retained as bytes in
+the session; the importer and container therefore use the same
 snapshot. The temporary file is released after import.
 
 Persistent data and editor view settings are captured in the existing
@@ -992,7 +993,19 @@ container. Selection, undo/redo history, and interaction state are transient.
 Restoration validates the entire snapshot before replacing the session and
 starts a fresh history. The session tracks revisions and saved content;
 an asynchronous save marks only its captured revision as persisted. File paths
-remain outside the container.
+remain outside the container. Save As requires a distinct `.pwnme` path;
+the native dialog authorizes the selected path and handles overwrite
+confirmation. Path comparison conservatively treats case-only differences
+as the same path, including on case-sensitive filesystems.
+
+Open and import prepare and validate the replacement before changing the
+active session. Replacement and window close prompt to Save, Discard Changes,
+or Cancel when the session is dirty. A cancelled or failed save leaves the
+current session active. Project operations are serialized, and the active
+revision is checked again after asynchronous confirmation or saving. Open
+reloads its candidate after a protective save to avoid restoring stale data
+when the selected file is the current project. On macOS, the application Quit
+menu item routes through the same window-close protection.
 
 ### 13.3 Atomic saving
 
@@ -1017,8 +1030,8 @@ and macOS `F_FULLFSYNC` is not used.
 Existing file permissions are copied to the replacement, but other metadata
 such as ACLs and extended attributes is not preserved. Symbolic-link
 destinations are rejected. The service does not detect external modifications
-or coordinate concurrent writers; those protections and dialog/UI integration
-remain future work. The native scope check and path operations do not provide
+or coordinate concurrent writers; those protections remain future work.
+The native scope check and path operations do not provide
 a defense against a local process racing path or symlink changes.
 
 ### 13.4 Autosave
@@ -1682,7 +1695,7 @@ and tests rather than assumptions.
 ## 28. Status
 
 This document defines the proposed technical architecture for
-Pickle Waterfall's NES Music Editor.
+Pickle Waterfall's NES Music Level Editor.
 
 It is intended to guide incremental implementation while preserving:
 

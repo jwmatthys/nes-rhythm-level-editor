@@ -175,4 +175,17 @@ describe('project session integration', () => {
     expect(target.getSnapshot().session.tempo).toBe(180)
     expect(target.isDirty()).toBe(true)
   })
+
+  it('saves and restores projectile conflicts for later editing', async () => {
+    const { session } = create()
+    const projectiles: ProjectileEvent[] = Array.from({ length: 9 }, (_, index) => ({
+      id: `conflict-${index}`, arrivalTick: index * 48, color: 'red', trajectory: 1, speed: 1,
+    }))
+    session.dispatch({ type: 'set-projectiles', projectiles })
+    const files = memoryFiles()
+    await session.save('/conflict.pwnme', files)
+    const reopened = await ProjectSession.open('/conflict.pwnme', files)
+    expect(reopened.getSnapshot().session.projectiles).toEqual(projectiles)
+    expect(reopened.isDirty()).toBe(false)
+  })
 })

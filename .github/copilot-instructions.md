@@ -2,7 +2,7 @@
 
 ## PROJECT IDENTITY
 
-- Application: Pickle Waterfall's NES Music Editor.
+- Application: Pickle Waterfall's NES Music Level Editor.
 - Cross-platform desktop application for Windows, macOS, and Linux.
 - Initial target: NES Rhythm Game.
 - Future compatibility must support other NES games.

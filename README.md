@@ -1,4 +1,4 @@
-# Pickle Waterfall's NES Music Editor
+# Pickle Waterfall's NES Music Level Editor
 
 A cross-platform desktop editor for NES music and NES Rhythm Game levels,
 built with Tauri 2, React, TypeScript, Vite, and Rust.

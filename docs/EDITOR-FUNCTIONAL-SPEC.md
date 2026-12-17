@@ -1,9 +1,9 @@
-# Pickle Waterfall's NES Music Editor
+# Pickle Waterfall's NES Music Level Editor
 ## Editor Functional Specification
 
 **Version:** 0.1 Draft
 **Status:** Proposed specification incorporating confirmed design decisions
-**Application:** Pickle Waterfall's NES Music Editor
+**Application:** Pickle Waterfall's NES Music Level Editor
 **Initial game target:** NES Rhythm Game
 **Platforms:** Windows, macOS, Linux
 **Framework:** Tauri + React + TypeScript
@@ -12,7 +12,7 @@
 
 ## 1. Purpose
 
-Pickle Waterfall's NES Music Editor is a desktop application for importing
+Pickle Waterfall's NES Music Level Editor is a desktop application for importing
 MusicXML compositions, arranging them for the NES Audio Processing Unit,
 and authoring synchronized gameplay events.
 
@@ -1306,9 +1306,9 @@ The application window title displays the composition title.
 
 Examples:
 
-- Meteor Storm | NES Music Editor
-- Fugue in D Minor | NES Music Editor
-- Untitled | NES Music Editor
+- Meteor Storm | NES Music Level Editor
+- Fugue in D Minor | NES Music Level Editor
+- Untitled | NES Music Level Editor
 
 The title updates when project metadata changes.
 
@@ -1909,7 +1909,7 @@ The editor must not silently change established NES gameplay rules.
 ## 35. Status
 
 This specification records the confirmed functional design for the
-initial release of Pickle Waterfall's NES Music Editor.
+initial release of Pickle Waterfall's NES Music Level Editor.
 
 It defines the intended behavior of the application, not a claim that
 these features have already been implemented.

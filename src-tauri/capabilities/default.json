@@ -18,7 +18,10 @@
       ]
     },
     "dialog:allow-open",
-    "dialog:allow-ask",
+    "dialog:allow-save",
+    "dialog:allow-message",
+    "core:window:allow-destroy",
+    "core:window:allow-set-title",
     "clipboard-manager:allow-read-text",
     "clipboard-manager:allow-write-text"
   ]
